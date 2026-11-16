@@ -1,0 +1,9 @@
+.venv/
+.hf/
+.pip-cache/
+.env
+__pycache__/
+*.pyc
+*.pdf
+data/chapters/*.pdf
+data/processed/visual_assets/

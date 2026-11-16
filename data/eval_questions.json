@@ -1,0 +1,102 @@
+[
+  {
+    "question": "What condition must a heuristic h(n) satisfy for A* tree search to be optimal, and what stronger condition is required for A* graph search?",
+    "gold_breadcrumb_substring": "A* Search"
+  },
+  {
+    "question": "How does IDA* reduce memory requirements compared to regular A* search?",
+    "gold_breadcrumb_substring": "Memory-Bounded Heuristic Search"
+  },
+  {
+    "question": "Why does move ordering matter so much in alpha-beta pruning, and what is the best-case branching factor reduction?",
+    "gold_breadcrumb_substring": "Alpha"
+  },
+  {
+    "question": "How does the AC-3 algorithm enforce arc consistency in constraint satisfaction problems?",
+    "gold_breadcrumb_substring": "Constraint Propagation"
+  },
+  {
+    "question": "What makes a node d-separated from another node in a Bayesian network?",
+    "gold_breadcrumb_substring": "Bayesian Networks"
+  },
+  {
+    "question": "Explain the difference between passive reinforcement learning with TD(0) and active off-policy Q-learning.",
+    "gold_breadcrumb_substring": "Reinforcement Learning"
+  },
+  {
+    "question": "Why does greedy best-first search get stuck in loops or return suboptimal solutions?",
+    "gold_breadcrumb_substring": "Greedy Best-First Search"
+  },
+  {
+    "question": "What is the Bellman equation for utilities in a Markov decision process (MDP)?",
+    "gold_breadcrumb_substring": "Value Iteration"
+  },
+  {
+    "question": "What are the four components of a PEAS environment description for an intelligent agent?",
+    "gold_breadcrumb_substring": "Specifying the Task Environment"
+  },
+  {
+    "question": "How does simulated annealing escape local maxima in local search optimization?",
+    "gold_breadcrumb_substring": "Simulated Annealing"
+  },
+  {
+    "question": "What is the difference between admissible and consistent heuristics in informed search?",
+    "gold_breadcrumb_substring": "Heuristic Functions"
+  },
+  {
+    "question": "How does forward checking detect future failures earlier than standard backtracking in CSPs?",
+    "gold_breadcrumb_substring": "Forward Checking"
+  },
+  {
+    "question": "Explain the resolution inference rule in propositional logic and how refutation completeness works.",
+    "gold_breadcrumb_substring": "Resolution"
+  },
+  {
+    "question": "What is Most General Unifier (MGU) in first-order logic inference?",
+    "gold_breadcrumb_substring": "Unification"
+  },
+  {
+    "question": "How does value iteration compute optimal policy compared to policy iteration in MDPs?",
+    "gold_breadcrumb_substring": "Policy Iteration"
+  },
+  {
+    "question": "What is the difference between filtering, smoothing, and prediction in hidden Markov models?",
+    "gold_breadcrumb_substring": "Inference in Temporal Models"
+  },
+  {
+    "question": "How does the Kalman filter update its state estimate given Gaussian noise?",
+    "gold_breadcrumb_substring": "Kalman Filters"
+  },
+  {
+    "question": "How is information gain calculated using entropy when choosing an attribute to split on in decision tree learning?",
+    "gold_breadcrumb_substring": "Learning Decision Trees"
+  },
+  {
+    "question": "What is the purpose of the Expectation-Maximization (EM) algorithm in learning with hidden variables?",
+    "gold_breadcrumb_substring": "Expectation-Maximization"
+  },
+  {
+    "question": "Explain exploration versus exploitation in reinforcement learning and how epsilon-greedy addresses it.",
+    "gold_breadcrumb_substring": "Exploration"
+  },
+  {
+    "question": "What is configuration space and how is it used in robot motion planning?",
+    "gold_breadcrumb_substring": "Configuration Space"
+  },
+  {
+    "question": "Explain the principle of maximum expected utility (MEU) in decision theory.",
+    "gold_breadcrumb_substring": "Basis of Utility Theory"
+  },
+  {
+    "question": "How does the minimum remaining values (MRV) heuristic choose variables in CSP backtracking?",
+    "gold_breadcrumb_substring": "Backtracking Search for CSPs"
+  },
+  {
+    "question": "What is the Turing Test and what cognitive capabilities does Russell & Norvig state are needed to pass it?",
+    "gold_breadcrumb_substring": "Turing Test"
+  },
+  {
+    "question": "What is the difference between progression planning and regression planning in classical planning?",
+    "gold_breadcrumb_substring": "Planning as State-Space Search"
+  }
+]
