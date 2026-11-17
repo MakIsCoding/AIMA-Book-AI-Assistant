@@ -131,9 +131,20 @@ class BookParser:
         n = max(1, len(self.rows))
         bands = {k for k, c in band_counts.items() if c > 0.15 * n}
         for p, rows in self.rows.items():
+            if not rows:
+                continue
             for r in rows:
-                if (r.y1 < 0.11 * h or r.y0 > 0.89 * h) and round(r.y0 / 2) in bands:
-                    r.role = "header" if r.y1 < 0.5 * h else "footer"
+                in_top, in_bottom = r.y1 < 0.11 * h, r.y0 > 0.89 * h
+                if not (in_top or in_bottom):
+                    continue
+                bare_number = bool(re.fullmatch(r"\d+|[ivxlcdm]+", r.plain, re.I))
+                # A running head/foot is at the very edge: nothing above a header, nothing below a footer.
+                # (A body line that merely shares a frequent y position, e.g. where footnotes usually
+                # sit, is not one.) A bare page number in the band always is.
+                at_edge = (all(q.y0 >= r.y0 - 1 for q in rows if q is not r and q.zone == "body") if in_top
+                           else all(q.y1 <= r.y1 + 1 for q in rows if q is not r and q.zone == "body"))
+                if bare_number or (round(r.y0 / 2) in bands and at_edge):
+                    r.role = "header" if in_top else "footer"
                     for token in (r.plain.split()[:1] + r.plain.split()[-1:]):
                         if token.isdigit() or ROMAN_RE.match(token):
                             self.page_labels.setdefault(p, token)
