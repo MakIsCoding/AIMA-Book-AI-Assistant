@@ -393,3 +393,17 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; padding: 0; accent-col
 .book-text blockquote { margin: 1rem 0; padding: 0.4rem 0.9rem; border-left: 3px solid var(--line); color: var(--muted); font-size: 0.9rem; line-height: 1.55; }
 .book-text blockquote p { margin: 0; }
 .book-text blockquote strong { color: var(--ink-2); background: none; font-weight: 600; }
+
+/* ============================================================ credits */
+.site-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1.2rem;
+  max-width: 1100px; margin: 3rem auto 0; padding: 1.2rem 20px calc(1.4rem + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; }
+.credit a { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--ink-2); font-weight: 600; text-decoration: none; }
+.credit a svg { color: #0a66c2; }
+.credit a:hover span { text-decoration: underline; }
+.footer-links { display: flex; gap: 1rem; }
+.footer-links a, .gate-foot a { color: var(--muted); text-decoration: none; }
+.footer-links a:hover, .gate-foot a:hover { color: var(--ink); text-decoration: underline; }
+.gate-foot { margin-top: 2.5rem; color: var(--muted); font-size: 0.85rem; }
+:root[data-theme="dark"] .credit a svg { color: #5fa8e6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .credit a svg { color: #5fa8e6; } }

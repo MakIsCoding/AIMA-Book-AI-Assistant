@@ -7,6 +7,7 @@ import { AdminPage } from "./pages/AdminPage";
 import { PracticePage } from "./pages/PracticePage";
 import { ContentsPage, ReaderPage } from "./pages/ReadPage";
 import { href, useRoute } from "./router";
+import { SiteFooter } from "./site";
 
 function applyTheme(t: string) {
   if (!t || t === "system") delete document.documentElement.dataset.theme;
@@ -119,6 +120,7 @@ function Shell() {
         </div>
       )}
       <main>{page}</main>
+      <SiteFooter />
       {settings && <Settings onClose={() => setSettings(false)} />}
     </BookContext.Provider>
   );

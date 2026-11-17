@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { auth, type AuthConfig, type HistoryItem, type Me } from "./api";
 import { href } from "./router";
+import { Credit } from "./site";
 
 type AuthCtx = {
   config: AuthConfig | null;
@@ -81,6 +82,9 @@ export function SignInGate({ title }: { title: string }) {
       <p className="muted">Sign in to study with this book. Your questions, settings and key stay private to your account.</p>
       {config?.invite_only && <p className="muted small">This site is invite-only. Use the Google account you were invited with.</p>}
       <GoogleButton />
+      <div className="gate-foot">
+        <Credit /> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
+      </div>
     </div>
   );
 }
