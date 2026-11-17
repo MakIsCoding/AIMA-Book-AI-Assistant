@@ -1,0 +1,14 @@
+.venv
+.hf
+.pip-cache
+.git
+**/__pycache__
+frontend/node_modules
+frontend/dist
+data/chapters
+data/processed
+data/index
+data/cache.sqlite3
+data/books/*/cache
+*.pdf
+.env

@@ -4,6 +4,13 @@
 .env
 __pycache__/
 *.pyc
+.pytest_cache/
 *.pdf
-data/chapters/*.pdf
-data/processed/visual_assets/
+# generated book data, indexes, caches (rebuild with: python -m bookrag.ingest books/<id>.toml --index)
+data/
+frontend/node_modules/
+frontend/dist/
+# local caches and temp (kept inside the project, off the system drive)
+.cache/
+.npm-cache/
+.tmp/

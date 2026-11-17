@@ -1,0 +1,15 @@
+# Book profile: everything the PDF itself cannot tell us reliably.
+# Copy this file for another book; only book_id, title and pdf are required.
+book_id = "aima3"
+title = "Artificial Intelligence: A Modern Approach"
+short_title = "AIMA 3e"
+edition = "3rd"
+authors = ["Stuart J. Russell", "Peter Norvig"]
+year = 2010
+publisher = "Pearson Education (Prentice Hall)"
+isbn = "978-0-13-604259-4"
+pdf = "Artificial Intelligence_ A Modern Approach.pdf"
+
+# Optional overrides
+# skip_pdf_pages = [0, 1]        # 0-based PDF pages to ignore entirely
+# formula_ocr = true             # run CodeFormulaV2 on equation crops (needs GPU for speed)

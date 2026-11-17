@@ -1,129 +1,109 @@
-# AIMA Production RAG: Artificial Intelligence — A Modern Approach
+# Book Study Desk
 
-A deterministic, production-grade textbook retrieval and study system for *Artificial Intelligence: A Modern Approach* (Russell & Norvig, 3rd Edition).
+A retrieval-augmented study tool for textbooks. Ask questions, compare topics, generate quizzes, browse
+formulas and the glossary. **Every answer comes only from the book**, and every claim links to the exact
+book, part, chapter, section, printed page and PDF page it came from.
 
-Designed specifically for students, researchers, and engineers who need **rigorous mathematical formulas, equations, pseudocode algorithms, and exact page provenance** without hallucination or parameter drift.
+The first book is *Artificial Intelligence: A Modern Approach* (Russell & Norvig, 3rd ed.).
 
----
-
-## 🏛 Architecture & Retrieval Stack
-
-```
-                                [ Student Question ]
-                                         │
-                 ┌───────────────────────┴───────────────────────┐
-                 ▼                                               ▼
-         [ BM25s Lexical ]                              [ Dense BGE-M3 ]
-     Custom AIMA Symbol Normalizer                  Full In-Memory NumPy Matrix
-  (Preserves A*, Q-learning, α-β, etc.)               (1024-dim Normalized)
-                 │                                               │
-           Top 50 Pool                                     Top 50 Pool
-                 └───────────────────────┬───────────────────────┘
-                                         ▼
-                        [ Reciprocal Rank Fusion (RRF) ]
-                                     k = 60
-                                         │
-                                Top 50 Unified Pool
-                                         ▼
-                       [ BAAI/bge-reranker-v2-m3 ]
-                             Cross-Encoder Scorer
-                                         │
-                                   Top 6 Chunks
-                                         ▼
-                     [ Parent Subsection Expansion ]
-                Expands child snippets to full parent text
-                   with exact PDF page numbers & images
-                                         │
-                                         ▼
-                     [ Gemini Grounded Study Assistant ]
-                      Strict JSON schema validation:
-                     - Verbatim quotes and equations
-                     - Strict citation page range check
-                     - Source-grounded practice questions
-```
-
----
-
-## 📁 Project Structure
+## How it works
 
 ```
-├── step01_slice_chapters.py     # Deterministic PDF bookmark slicer & noise stripper
-├── step02_parse_and_chunk.py    # Docling layout parsing, equation extractor & parent-child chunker
-├── step03_build_index.py        # Symbol normalizer, BM25s indexer, and BGE-M3 dense embeddings
-├── step04_retriever.py          # Hybrid RRF retriever + cross-encoder reranker + parent expander
-├── step05_study_assistant.py    # Gemini structured tutor adapter with strict citation verification
-├── step06_eval_harness.py       # Retrieval metrics (Recall@50, Hit@5, MRR@5)
-├── step07_answer_eval.py        # End-to-end grounded answer evaluation against gold standards
-├── web_app.py                   # FastAPI production server with CORS and static assets
-├── static/
-│   ├── index.html               # Clean, responsive web interface with dark mode
-│   ├── styles.css               # Styling for markdown tables, KaTeX math blocks, and visual cards
-│   └── app.js                   # Client logic with Marked, KaTeX, copy actions, and session history
-├── tests/
-│   ├── __init__.py
-│   └── test_answer_regression.py # 17 unittests for validation, retries, and parent stitching
-├── data/
-│   ├── chapters/                # 24 sliced chapter PDFs with chapters_manifest.json
-│   ├── processed/               # chunks.jsonl, parents.json, chapter_cache/
-│   ├── index/                   # bm25s_store/ and dense_embeddings.npy
-│   └── eval_questions.json      # Gold evaluation questions with target substrings
-├── requirements.txt             # Exact production dependencies
-└── run_project.ps1              # PowerShell environment runner with isolated cache dirs
+PDF ─► layout analysis ─► sections · blocks · equations · figures · key terms ─► chunks ─► BM25 + bge-m3
+      (fonts, columns,     (Contents cross-check,            (formula OCR +       (section-aware,      │
+       page labels)         margin terms, captions)           text-layer check)    labelled)           ▼
+                                                                         query ─► RRF ─► bge-reranker ─► Gemini
 ```
 
----
+**Ingestion** (`bookrag/ingest`) reads the PDF's typography instead of guessing:
+- Body font, text column and margins are learned per book. Chapter openers, numbered headings (`17.2.1`),
+  and unnumbered headings (SUMMARY, EXERCISES) are detected from size and weight.
+- The printed Contents (or the PDF outline) gives canonical titles and the Part grouping, and every
+  Contents entry must be found in the body; misses are listed in `report.md`.
+- Running headers give **printed page numbers** (citations use the book's pages, not PDF indices).
+- Superscripts and subscripts are rebuilt from font size and baseline: `O(b^{d+1})`, not `O(bd+1)`.
+- Margin notes become **key terms** attached to the paragraph they sit beside (the glossary).
+- Captions (`Figure 3.11 …`) and the boxed content above them become figures; pseudocode keeps its indentation.
+- Display equations (math fonts plus `(17.5)` tags) are cropped and converted to LaTeX with CodeFormulaV2.
+  The LaTeX is **verified against the PDF text layer**: every variable, digit and operator must match, so
+  `U(s) = R(s) + γ max_{a∈A(s)} Σ_{s′} P(s′|s,a) U(s′)` keeps the book's exact symbols. Unverified equations
+  are shown next to the original image.
 
-## 🚀 Getting Started
+**Chunks** never cross a section boundary. Equations stay with the sentence that introduces them, each
+exercise is its own chunk, and each chapter and section gets an overview card. Every chunk carries a header
+like
+`AIMA (3rd ed.) | Part IV … | Chapter 17 Making Complex Decisions | 17.2 Value Iteration > 17.2.1 The Bellman equation | p. 652 | part 1 of 2`
+that is indexed in **both BM25 and the vector index**, so passages are findable by location as well as content.
 
-### 1. Installation
+**Retrieval** (`bookrag/retrieval`):
+- BM25 uses a notation-aware tokenizer: `A*` → `astar`, `γ` → `gamma`, and `Equation 17.5`, `Figure 3.11` and
+  `Section 17.2` become exact tokens.
+- It is combined with bge-m3 vectors via reciprocal rank fusion, then reranked with bge-reranker-v2-m3.
+- Filters by chapter, section or content type are exact. Explicit references are pinned to the top.
+- Compare and cross-reference questions are split into per-topic searches and merged.
+
+**Answers** (`bookrag/service.py`):
+- The model sees labelled sources `[S1..]` and equation/figure placeholders `{{E1}}`/`{{F1}}`. The server
+  inserts the stored equation, so **formulas are never retyped by the model**.
+- Citations that don't match a supplied source are removed.
+- If relevance is too low, the app answers "not covered by the book" without calling the model.
+
+## Quick start: one click
+
+Put the book PDF in the project folder (the path is set in `books/aima3.toml`), then **double-click
+`start.bat`** (or run `python -m bookrag`). It:
+1. creates the Python environment on first run, using CUDA PyTorch if an NVIDIA GPU is present;
+2. creates `.env` (add `GEMINI_API_KEY` for AI answers; search and browsing work without it);
+3. builds any book whose data is missing or whose PDF changed;
+4. builds the UI if needed;
+5. starts the server and opens your browser.
+
+Flags: `--rebuild` (force re-ingest), `--no-browser`, `--port 8080`. On a server: `docker compose up -d --build`.
+
+## Step by step (what start.bat does)
 
 ```powershell
-# In PowerShell:
-.\run_project.ps1 -m pip install -r requirements.txt
+python -m venv .venv; .venv\Scripts\activate
+pip install -r requirements-ingest.txt
+# GPU (optional, much faster OCR/embedding):
+pip install torch --index-url https://download.pytorch.org/whl/cu130
+
+python -m bookrag.ingest books/aima3.toml --index   # ~10–30 min with formula OCR on a 4 GB GPU
+python -m bookrag.evaluate eval/aima3_retrieval.json # retrieval quality per mode
+copy .env.example .env                               # add GEMINI_API_KEY
+python -m bookrag.api                                # http://localhost:8000
+
+cd frontend; npm install; npm run dev                # http://localhost:5173 (dev, proxies /api)
+npm run build                                        # then the API serves the UI itself
 ```
 
-### 2. Environment Setup
+Review `data/books/<id>/report.md` after ingestion: it lists chapters, page ranges and any Contents entries
+that were not found.
 
-Create `.env` based on `.env.example`:
-```ini
-GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-2.5-flash
-HOST=127.0.0.1
-PORT=8000
+## Adding another book
+
+Copy `books/aima3.toml`, set `book_id`, `title`, `edition`, `authors` and `pdf`, then run the same two
+commands. The parser works on **born-digital** PDFs (LaTeX, InDesign or Word output with a text layer), which
+covers most academic books from the last ~25 years. Scanned books need OCR first and will give weaker
+structure. Books with an embedded outline use it automatically. All built books appear in the book switcher.
+
+## Free-tier operation
+
+- **LLM:** `GEMINI_MODELS` is an ordered fallback chain of free models. A model that returns 429 cools down
+  and the next one is used. Answers are cached in SQLite. Per-IP limits protect the shared quota, and visitors
+  may add their own free key in Settings (kept in their browser only). When the quota is out, the app still
+  returns the relevant passages.
+- **Hosting:** see [DEPLOY.md](DEPLOY.md).
+
+## Layout
+
 ```
-
-### 3. Pipeline Execution (End-to-End)
-
-```powershell
-# Step 1: Slice PDF into clean chapters
-.\run_project.ps1 step01_slice_chapters.py
-
-# Step 2: Parse chapters and create chunks + parent subsections
-.\run_project.ps1 step02_parse_and_chunk.py
-
-# Step 3: Build BM25s store and dense BGE-M3 index
-.\run_project.ps1 step03_build_index.py
-
-# Step 4: Run retrieval benchmark (Recall@50, Hit@5, MRR@5)
-.\run_project.ps1 step06_eval_harness.py
-
-# Step 5: Run offline regression test suite
-.\run_project.ps1 -m unittest discover -s tests -v
+bookrag/ingest     PDF → structured book (pdf.py, parse.py, formula_ocr.py, chunker.py)
+bookrag/index      tokenizer + BM25/dense index build
+bookrag/retrieval  store (loads books) + hybrid retriever
+bookrag/llm        Gemini provider + prompts
+bookrag/service.py answer/quiz orchestration      bookrag/api.py  FastAPI
+frontend/          React + Vite UI                 tests/          unit tests
+books/*.toml       per-book profiles               eval/           retrieval gold sets
+legacy/            the previous pipeline, kept for reference
 ```
-
-### 4. Launch the Web Study Desk
-
-```powershell
-.\run_project.ps1 web_app.py
-```
-Open **`http://127.0.0.1:8000`** in your browser.
-
----
-
-## 💡 Key Features for Math & AI Students
-
-- **LaTeX & KaTeX Rendering**: Equations like $f(n) = g(n) + h(n)$, Bellman equations $U(s) = R(s) + \gamma \max_{a} \sum_{s'} P(s'|s,a) U(s')$, and matrix transformations are rendered clearly.
-- **AIMA Symbol Normalizer**: Ensures search terms like `A*`, `IDA*`, `α-β pruning`, `TD(0)`, and `Q-learning` match accurately in lexical retrieval.
-- **Strict Anti-Hallucination Guard**: Every equation claim is verified against verbatim source text or visual source renders before being displayed.
-- **Parent-Child Retrieval**: Searches small ~400-token chunks for precision, but passes full subsection contexts (with formulas and definitions) to the assistant.
-- **One-Click Session History & Copy**: Review past queries and copy markdown explanations directly into study notes.

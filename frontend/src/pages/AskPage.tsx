@@ -1,0 +1,284 @@
+import { useEffect, useRef, useState } from "react";
+import { askStream, emptyFilters, pagesLabel, type AskDone, type SourceMeta } from "../api";
+import { ChapterBadge, useBook } from "../book";
+import { Markdown } from "../components/Markdown";
+import { SourceDrawer } from "../components/SourceDrawer";
+import { go, href } from "../router";
+
+const STARTERS = [
+  "What is an intelligent agent?",
+  "Explain the Bellman equation and every symbol in it",
+  "Compare breadth-first search and A* search",
+  "What is Bayes' rule and why is it useful?",
+];
+
+/* ------------------------------------------------------------------ ask box */
+export function AskBox({ initial = "", chapter = "", big }: { initial?: string; chapter?: string; big?: boolean }) {
+  const { book } = useBook();
+  const [q, setQ] = useState(initial);
+  const [ch, setCh] = useState(chapter);
+  useEffect(() => setQ(initial), [initial]);
+  useEffect(() => setCh(chapter), [chapter]);
+  const submit = () => q.trim() && go("ask", { q: q.trim(), ch });
+  return (
+    <form
+      className={`askbox ${big ? "big" : ""}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <textarea
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+        rows={big ? 2 : 1}
+        placeholder="Ask a question about the book…"
+        aria-label="Your question"
+      />
+      <div className="askbox-row">
+        <label className="scope">
+          <span>Search in</span>
+          <select value={ch} onChange={(e) => setCh(e.target.value)}>
+            <option value="">the whole book</option>
+            {book.chapters.map((c) => (
+              <option key={c.id} value={c.number}>
+                Chapter {c.number}: {c.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="btn primary" type="submit" disabled={!q.trim()}>
+          Ask
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/* ------------------------------------------------------------------ home */
+export function HomePage() {
+  const { book } = useBook();
+  const first = book.chapters[0];
+  return (
+    <div className="home">
+      <p className="eyebrow center">{book.authors.join(" & ")}</p>
+      <h1 className="home-title">{book.title}</h1>
+      <p className="home-sub">Ask anything. Every answer comes only from this book, with the chapter and page it came from.</p>
+      <AskBox big />
+      <div className="starters">
+        {STARTERS.map((s) => (
+          <a key={s} className="starter" href={href("ask", { q: s })}>
+            {s}
+          </a>
+        ))}
+      </div>
+      <div className="home-paths">
+        <a className="path" href={href(`read/${first?.id ?? ""}`)}>
+          <strong>Start reading</strong>
+          <span>Chapter 1 · {first?.title}</span>
+        </a>
+        <a className="path" href={href("read")}>
+          <strong>Browse the chapters</strong>
+          <span>
+            {book.chapters.filter((c) => c.kind === "core").length} chapters
+            {book.chapters.some((c) => c.kind === "appendix") && ` + ${book.chapters.filter((c) => c.kind === "appendix").length} appendices`}
+          </span>
+        </a>
+        <a className="path" href={href("practice")}>
+          <strong>Test yourself</strong>
+          <span>Quizzes and the book's exercises</span>
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ answer */
+export function AnswerPage({ question, chapter, mode = "explain", section }: { question: string; chapter: string; mode?: string; section?: string }) {
+  const { book, color, chapter: chapterInfo } = useBook();
+  const [sources, setSources] = useState<SourceMeta[]>([]);
+  const [text, setText] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const [done, setDone] = useState<AskDone | null>(null);
+  const [detected, setDetected] = useState(mode);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<SourceMeta | null>(null);
+  const resetPending = useRef(false);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    setSources([]);
+    setText("");
+    setDone(null);
+    setError("");
+    setRetrying(false);
+    const filters = emptyFilters();
+    filters.books = [book.book_id];
+    if (section) filters.sections = [section];
+    else if (chapter) filters.chapters = [chapter];
+    askStream(
+      { question, mode, filters, scope_label: section ? question : "" },
+      (ev) => {
+        if (ev.type === "sources") {
+          setSources(ev.sources);
+          if (ev.mode) setDetected(ev.mode);
+        } else if (ev.type === "reset") {
+          // a model got busy mid-answer; keep showing the text until the next model starts
+          resetPending.current = true;
+          setRetrying(true);
+        } else if (ev.type === "delta") {
+          if (resetPending.current) {
+            resetPending.current = false;
+            setRetrying(false);
+            setText(ev.text);
+          } else setText((t) => t + ev.text);
+        } else if (ev.type === "done") {
+          setRetrying(false);
+          setDone(ev);
+        } else if (ev.type === "error") setError(ev.message);
+      },
+      ctl.signal,
+    ).catch((e) => {
+      if ((e as Error).name !== "AbortError") setError((e as Error).message);
+    });
+    return () => ctl.abort();
+  }, [question, chapter, mode, section, book.book_id]);
+
+  const byLabel = new Map(sources.map((s) => [s.label!, s]));
+  const body = done?.answer_markdown || (!done ? text.replace(/\{\{[EF]\d+\}\}|\[[EF]\d+\]/g, "") : "");
+  // citations are numbered 1, 2, 3... in the order they first appear in the answer
+  const order = [...new Set([...body.matchAll(/\[S(\d+)\]/g)].map((m) => `S${m[1]}`))].filter((l) => byLabel.has(l));
+  const citeNum = new Map(order.map((l, i) => [l, String(i + 1)]));
+  const citedSources = order.map((l) => byLabel.get(l)!) as SourceMeta[];
+  const shown = done && citedSources.length ? citedSources : sources.filter((s) => s.is_hit !== false).slice(0, 6);
+  // one card per section, listing every passage cited from it
+  const groups: { key: string; items: SourceMeta[] }[] = [];
+  for (const s of shown) {
+    const g = groups.find((x) => x.key === s.section.id);
+    if (g) g.items.push(s);
+    else groups.push({ key: s.section.id, items: [s] });
+  }
+  const chapters = [...new Set(shown.map((s) => s.chapter.number).filter(Boolean))];
+  const citeColor = (label: string) => {
+    const s = byLabel.get(label);
+    return s ? color(s.chapter.number) : undefined;
+  };
+  const thinking = !done && !text && !error;
+
+  return (
+    <div className="answer-page">
+      <AskBox initial={mode === "explain" || mode === "compare" ? question : ""} chapter={chapter} />
+      <article className="answer">
+        <div className="answer-kind">
+          {mode === "notes" ? "Study notes" : detected === "compare" ? "Comparison" : "Answer"}
+          {chapter && !section && <> · in Chapter {chapter}: {chapterInfo(chapter)?.title}</>}
+        </div>
+        <h1 className="answer-q">{question}</h1>
+
+        {chapters.length > 0 && (
+          <div className="from-line">
+            <span className="muted">From</span>
+            {chapters.map((n) => (
+              <a key={n} className="chip-ch" href={href(`read/${chapterInfo(n)?.id ?? ""}`)} style={{ ["--c" as string]: color(n) }}>
+                Chapter {n} · {chapterInfo(n)?.title}
+              </a>
+            ))}
+          </div>
+        )}
+
+        {thinking && (
+          <div className="thinking">
+            <span className="dot" />
+            {sources.length ? `Reading ${sources.length} passages from the book…` : "Searching the book…"}
+          </div>
+        )}
+        {retrying && <div className="notice">The AI model was busy, so another one is finishing the answer…</div>}
+        {error && <div className="notice error">{error}</div>}
+        {done?.not_in_book && (
+          <div className="notice">
+            <strong>This isn't covered in the book.</strong> {done.message} {sources.length > 0 && "The closest passages are below."}
+          </div>
+        )}
+        {done?.retrieval_only && <div className="notice">{done.message}</div>}
+
+        {body && (
+          <div className={`answer-body ${retrying ? "stale" : ""}`}>
+            <Markdown
+              text={body}
+              equations={done?.equations}
+              figures={done?.figures}
+              onCite={(l) => byLabel.get(l) && setOpen(byLabel.get(l)!)}
+              citeColor={citeColor}
+              citeNumber={(l) => citeNum.get(l)}
+            />
+          </div>
+        )}
+        {done?.answer_markdown && (
+          <div className="answer-tools">
+            <button type="button" className="link" onClick={() => navigator.clipboard?.writeText(done.answer_markdown)}>
+              Copy answer
+            </button>
+            <a className="link" href={href("practice", { ch: chapters[0] })}>
+              Quiz me on this
+            </a>
+          </div>
+        )}
+      </article>
+
+      {shown.length > 0 && (
+        <section className="sources">
+          <h2>{citedSources.length ? "Where this comes from" : "Most relevant passages"}</h2>
+          <ol className="source-list">
+            {groups.map(({ key, items }) => {
+              const s = items[0];
+              const pages = items.flatMap((x) => x.pages).sort((a, b) => a.pdf - b.pdf);
+              return (
+                <li key={key}>
+                  <button type="button" className="source-card" style={{ ["--c" as string]: color(s.chapter.number) }} onClick={() => setOpen(s)}>
+                    <span className="src-nums">
+                      {items.map((x) => (
+                        <span key={x.chunk_id} className="src-num">{citeNum.get(x.label!) ?? "•"}</span>
+                      ))}
+                    </span>
+                    <span className="src-main">
+                      <span className="src-title">
+                        {s.section.number} {s.section.title}
+                      </span>
+                      <span className="src-where">
+                        <ChapterBadge num={s.chapter.number} /> {s.chapter.title} · {pagesLabel(pages)}
+                        {items.length > 1 && ` · ${items.length} passages`}
+                        {s.kind === "exercise" && <span className="tag amber">exercise</span>}
+                        {s.kind === "figure" && <span className="tag violet">figure</span>}
+                      </span>
+                      <span className="src-snippet">{snippet(s.text)}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
+      {open && <SourceDrawer source={open} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+function snippet(text: string): string {
+  return text
+    .replace(/\$\$[\s\S]*?\$\$/g, " [equation] ")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[(Figure|Table) [^\]]+\]/g, "")
+    .replace(/\^\{([^}]*)\}|\^(\S)/g, (_m, a, b) => (a ?? b))
+    .replace(/_\{([^}]*)\}/g, "$1")
+    .replace(/∗/g, "*")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+}

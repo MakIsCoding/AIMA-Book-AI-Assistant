@@ -75,7 +75,8 @@ if __name__ == "__main__":
     parser.add_argument("--mode", default="all", choices=["all", "bm25", "dense", "hybrid_rrf", "hybrid_rerank"], help="Retrieval mode")
     args = parser.parse_args()
 
-    ret = AIMARetriever()
+    load_dense = (args.mode != "bm25")
+    ret = AIMARetriever(load_dense=load_dense)
     modes = ["bm25", "dense", "hybrid_rrf", "hybrid_rerank"] if args.mode == "all" else [args.mode]
     for m in modes:
         run_evaluation(ret, eval_file=args.eval_file, mode=m)

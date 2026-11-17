@@ -1,0 +1,20 @@
+# One command on a server:  docker compose up -d --build
+# Requires data/books/ to be built first (run start.bat / python -m bookrag locally once).
+services:
+  app:
+    build: .
+    image: book-study-desk:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DEVICE: cpu
+      HOST: 0.0.0.0
+      BOOKRAG_CACHE_DB: /app/data/cache/cache.sqlite3
+      BOOKRAG_ACCOUNTS_DB: /app/data/cache/accounts.sqlite3   # users, encrypted keys, history
+      COOKIE_SECURE: "true"
+    ports:
+      - "127.0.0.1:8000:8000"   # expose publicly through Cloudflare Tunnel or a reverse proxy
+    volumes:
+      - cache:/app/data/cache    # answer cache + accounts survive restarts and updates
+volumes:
+  cache:

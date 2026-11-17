@@ -1,13 +1,14 @@
-pymupdf>=1.24.0
-docling>=2.0.0
-docling-core>=2.0.0
-bm25s>=0.1.10
-sentence-transformers>=3.0.0
-numpy>=1.26.0
-torch>=2.2.0
-transformers>=4.41.0
-pydantic>=2.7.0
-python-dotenv>=1.0.0
-fastapi>=0.115.0
-uvicorn>=0.30.0
-tqdm>=4.66.0
+# Serving (API + retrieval). CPU is fine; install the CUDA torch wheel locally for speed.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+python-dotenv>=1.0
+numpy>=1.26
+bm25s>=0.2.10
+PyStemmer>=2.2
+sentence-transformers>=3.0
+torch>=2.3
+google-genai>=1.0
+pymupdf>=1.24
+psycopg[binary]>=3.2
+psycopg-pool>=3.2
