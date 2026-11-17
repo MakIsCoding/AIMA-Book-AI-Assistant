@@ -18,10 +18,10 @@ function LinkedInIcon() {
 export function Credit() {
   return (
     <span className="credit">
-      Built by{" "}
+      <span>Built by</span>
       <a href={AUTHOR.linkedin} target="_blank" rel="noopener noreferrer" title={`${AUTHOR.name} on LinkedIn`}>
-        <LinkedInIcon />
         <span>{AUTHOR.name}</span>
+        <LinkedInIcon />
       </a>
     </span>
   );
