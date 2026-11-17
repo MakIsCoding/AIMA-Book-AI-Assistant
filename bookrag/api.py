@@ -580,6 +580,25 @@ def exercises(request: Request, body: FiltersIn):
     return svc(request).book_exercises(body.to_filters(), limit=60)
 
 
+# ---------------------------------------------------------------- legal pages (public, needed for Google sign-in)
+@app.get("/privacy", include_in_schema=False)
+def privacy_page():
+    from fastapi.responses import HTMLResponse
+
+    from .legal import privacy_html
+
+    return HTMLResponse(privacy_html())
+
+
+@app.get("/terms", include_in_schema=False)
+def terms_page():
+    from fastapi.responses import HTMLResponse
+
+    from .legal import terms_html
+
+    return HTMLResponse(terms_html())
+
+
 # ---------------------------------------------------------------- frontend
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="frontend-assets")
