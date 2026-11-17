@@ -111,8 +111,11 @@ async def guard(request: Request, call_next):
     path = request.url.path
     if request.method in ("POST", "PUT", "DELETE"):
         origin = request.headers.get("origin")
-        allowed = {f"{request.url.scheme}://{request.url.netloc}", *settings.cors_origins}
-        if origin and origin not in allowed:
+        # Compare hosts only: behind a TLS proxy (Hugging Face, Cloudflare) the app sees http
+        # while the browser's Origin says https.
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+        allowed_hosts = {host, *(o.split("://", 1)[-1] for o in settings.cors_origins)}
+        if origin and origin.split("://", 1)[-1] not in allowed_hosts:
             return JSONResponse({"detail": "Cross-site request blocked."}, status_code=403)
     if settings.require_login and path.startswith("/api/") and not path.startswith(OPEN_PATHS):
         if not read_session(request.cookies.get(SESSION_COOKIE)):
@@ -272,7 +275,8 @@ def sign_in(request: Request, body: GoogleIn):
     user = request.app.state.accounts.upsert(info)
     resp = JSONResponse(me_payload(request, user))
     resp.set_cookie(SESSION_COOKIE, sign_session(user.id), max_age=SESSION_DAYS * 86400, httponly=True,
-                    samesite="lax", secure=settings.cookie_secure, path="/")
+                    # over HTTPS allow the cookie inside the Hugging Face Space frame (CSRF is covered by the Origin check)
+                    samesite="none" if settings.cookie_secure else "lax", secure=settings.cookie_secure, path="/")
     return resp
 
 

@@ -1,0 +1,17 @@
+# Hugging Face Space (ZeroGPU / Gradio SDK). gradio and spaces are provided by the SDK image.
+torch==2.13.0
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+python-dotenv>=1.0
+numpy>=1.26
+bm25s>=0.2.10
+PyStemmer>=2.2
+sentence-transformers>=3.0
+google-genai>=1.0
+google-auth>=2.30
+requests>=2.31
+cryptography>=42
+psycopg[binary]>=3.2
+psycopg-pool>=3.2
+huggingface_hub>=0.24
