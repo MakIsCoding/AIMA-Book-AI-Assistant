@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 SectionKind = Literal["front", "core", "summary", "notes", "exercises", "appendix", "back"]
 BlockKind = Literal[
-    "paragraph", "equation", "algorithm", "figure", "table", "list_item", "exercise", "epigraph", "heading"
+    "paragraph", "equation", "algorithm", "figure", "table", "list_item", "exercise", "epigraph", "heading", "footnote"
 ]
 
 

@@ -27,6 +27,7 @@ CAPTION_RE = re.compile(r"^(Figure|Fig\.|Table|Algorithm|Listing)\s+((?:\d+|[A-Z
 TAG_RE = re.compile(r"^\((\d+(?:\.\d+)*[a-z]?)\)$")
 EXERCISE_RE = re.compile(r"^((?:\d+|[A-Z])\.\d+)\s+(.*)$")
 ROMAN_RE = re.compile(r"^[ivxlcdm]+$", re.IGNORECASE)
+BRACKET_ONLY_RE = re.compile(r"^[\s⎧⎨⎩⎪⎫⎬⎭⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦]+$")
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\"“])")
 LEADER_RE = re.compile(r"(?:\s*\.\s*){3,}")
 SMALL_WORDS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "vs", "with", "over"}
@@ -143,7 +144,11 @@ class BookParser:
                 # sit, is not one.) A bare page number in the band always is.
                 at_edge = (all(q.y0 >= r.y0 - 1 for q in rows if q is not r and q.zone == "body") if in_top
                            else all(q.y1 <= r.y1 + 1 for q in rows if q is not r and q.zone == "body"))
-                if bare_number or (round(r.y0 / 2) in bands and at_edge):
+                # small print at the edge (the last line of a footnote) is content unless it carries a page number
+                tokens = r.plain.split()
+                has_page_no = bool(tokens) and any(t.isdigit() or ROMAN_RE.match(t) for t in (tokens[0], tokens[-1]))
+                small_print = r.size < 0.92 * self.style.body_size
+                if bare_number or (round(r.y0 / 2) in bands and at_edge and (has_page_no or not small_print)):
                     r.role = "header" if in_top else "footer"
                     for token in (r.plain.split()[:1] + r.plain.split()[-1:]):
                         if token.isdigit() or ROMAN_RE.match(token):
@@ -302,6 +307,22 @@ class BookParser:
             return sections[stack[-1]]
 
         pending_figs: list[Figure] = []
+        pending_notes: list[str] = []
+        note_page = [0]  # footnote texts waiting for the interrupted paragraph to end
+        note_rows: list[Row] = []
+
+        def emit_notes(force: bool = False) -> None:
+            # wait until the text before has finished its sentence (a footnote must not split one)
+            if not force and blocks and not re.search(r"[.!?:]['\"”’)\]]*\s*$", blocks[-1].text):
+                return
+            while pending_notes:
+                raw = pending_notes.pop(0)
+                m = re.match(r"\^\{?(\d+)\}?\s*(.*)", raw, re.S)
+                num, body = (m.group(1), m.group(2)) if m else ("", raw)
+                blocks.append(Block(block_id=f"{self.book_id}:b{len(blocks):06d}", book_id=self.book_id,
+                                    section_id=current().section_id, kind="footnote",
+                                    text=f"Footnote {num}: {body.strip()}" if num else body.strip(),
+                                    pages=[self.label(note_page[0])], ref_id=f"Footnote {num}" if num else None))
 
         def emit_figure(fig: Figure) -> None:
             label = "Table" if fig.kind == "table" else "Figure"
@@ -317,6 +338,7 @@ class BookParser:
             if not para:
                 while pending_figs:
                     emit_figure(pending_figs.pop(0))
+                emit_notes()
                 return
             text = self._join_rows(para)
             if text.strip():
@@ -342,10 +364,12 @@ class BookParser:
             para_ref = None
             while pending_figs:
                 emit_figure(pending_figs.pop(0))
+            emit_notes()
 
         def open_section(number: str, title: str, level: int, kind: str, page: int, epigraph: str = ""):
             nonlocal chapter
             flush_para()
+            emit_notes(force=True)
             while len(stack) > 1 and sections[stack[-1]].level >= level:
                 stack.pop()
             if level == 1:
@@ -509,15 +533,56 @@ class BookParser:
                     continue
                 is_exercise_start = current().kind == "exercises" and r.first_bold and EXERCISE_RE.match(r.plain)
                 is_bullet = r.plain[:1] in "•◦▪–" and r.x0 > st.col_x0 + 2
+                # ---- footnotes: small text at the foot of the page, starting with a raised number.
+                # Collected separately and placed after the paragraph they interrupt.
+                small = r.size < 0.92 * bs
+                if small and r.y0 > 0.55 * st.page_height and re.match(r"\^\{?\d+\}?\s", r.text):
+                    if note_rows:
+                        pending_notes.append(self._join_rows(note_rows))
+                    note_rows = [r]
+                    note_page[0] = r.page
+                    i += 1
+                    continue
+                if note_rows and small and r.page == note_rows[-1].page and r.y0 > note_rows[-1].y0:
+                    note_rows.append(r)  # continuation line of the same footnote
+                    i += 1
+                    continue
+                if small and r.y0 > 0.55 * st.page_height and not note_rows and r.zone == "body":
+                    # a footnote that runs over to the foot of the next page
+                    unfinished = re.compile(r"[.!?]['\"”’)\]]*\s*$")
+                    if pending_notes and not unfinished.search(pending_notes[-1]):
+                        prev_text = pending_notes[-1]
+                        pending_notes[-1] = (prev_text[:-1] if prev_text.endswith("-") else prev_text + " ") + r.text
+                        i += 1
+                        continue
+                    if not pending_notes and blocks and blocks[-1].kind == "footnote" and not unfinished.search(blocks[-1].text):
+                        prev_text = blocks[-1].text
+                        blocks[-1].text = (prev_text[:-1] if prev_text.endswith("-") else prev_text + " ") + r.text
+                        i += 1
+                        continue
+                if note_rows:
+                    pending_notes.append(self._join_rows(note_rows))
+                    note_rows = []
+                    if not para:
+                        flush_para()
+                if BRACKET_ONLY_RE.match(r.plain):
+                    i += 1  # loose pieces of a tall bracket from a displayed formula
+                    continue
+
                 if para:
                     prev = para[-1]
                     new = False
+                    ends_sentence = bool(re.search(r"[.!?:]['\"”’)\]]*\s*$", prev.text))
+                    short_prev = prev.x1 < st.col_x1 - 2 * bs
+                    indented = st.col_x0 + 0.8 * bs < r.x0 < st.col_x0 + 4 * bs
+                    same_indent_as_prev = abs(r.x0 - prev.x0) < 2  # inside an indented quotation/block
                     if is_exercise_start or is_bullet:
                         new = True
                     elif prev.page == r.page and r.y0 - prev.y1 > 0.75 * st.line_height:
                         new = True
-                    elif r.x0 > st.col_x0 + 0.8 * bs and r.x0 < st.col_x0 + 4 * bs and para_kind not in ("list_item", "exercise"):
-                        new = True  # first-line indent
+                    elif (indented and not same_indent_as_prev and para_kind not in ("list_item", "exercise")
+                          and (ends_sentence or short_prev)):
+                        new = True  # first-line indent of a new paragraph
                     elif abs(r.size - prev.size) > 0.12 * bs:
                         new = True
                     if new:
@@ -532,7 +597,10 @@ class BookParser:
                 para.append(r)
                 i += 1
             # paragraphs may continue across pages; boundaries handled by indent rules
+        if note_rows:
+            pending_notes.append(self._join_rows(note_rows))
         flush_para()
+        emit_notes(force=True)
 
         # finalize sections: end pages, parts inherited from chapter
         sec_list = [sections[s] for s in order]

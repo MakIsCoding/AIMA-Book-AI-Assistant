@@ -388,3 +388,8 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; padding: 0; accent-col
 .users-table tr.is-blocked td { opacity: 0.6; }
 .u-name { font-weight: 600; }
 @media (max-width: 780px) { .admin-row { grid-template-columns: 1fr; } }
+
+/* footnotes inside book text */
+.book-text blockquote { margin: 1rem 0; padding: 0.4rem 0.9rem; border-left: 3px solid var(--line); color: var(--muted); font-size: 0.9rem; line-height: 1.55; }
+.book-text blockquote p { margin: 0; }
+.book-text blockquote strong { color: var(--ink-2); background: none; font-weight: 600; }

@@ -335,4 +335,6 @@ def render_row(row: Row, style: BookStyle) -> str:
     flush()
     text = "".join(parts)
     text = re.sub(r"\^\{?(′+|″|‴)\}?", r"\1", text)  # primes are typeset raised; keep them as s′
+    # An unlabelled big-operator glyph that carries limits (e.g. ⟨?⟩^T_{t=1}) is a summation sign.
+    text = re.sub(re.escape(UNKNOWN_GLYPH) + r"(?=[\^_])", "∑", text)
     return re.sub(r"[ \t]+", " ", text).strip()

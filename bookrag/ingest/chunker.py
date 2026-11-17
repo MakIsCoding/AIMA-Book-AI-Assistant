@@ -90,6 +90,9 @@ class Chunker:
             return body
         if b.kind == "list_item":
             return "- " + b.text.lstrip("•◦▪– ").strip()
+        if b.kind == "footnote":  # rendered as a small note in the reader
+            m = re.match(r"Footnote (\d+):\s*(.*)", b.text, re.S)
+            return f"> **Note {m.group(1)}.** {m.group(2)}" if m else f"> {b.text}"
         return b.text
 
     # -------------------------------------------------------------- packing
