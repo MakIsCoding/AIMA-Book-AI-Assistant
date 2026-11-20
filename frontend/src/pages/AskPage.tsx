@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askStream, emptyFilters, pagesLabel, type AskDone, type SourceMeta } from "../api";
 import { ChapterBadge, useBook } from "../book";
 import { Markdown } from "../components/Markdown";
@@ -92,6 +92,15 @@ export function AskBox({ initial = "", chapter = "", big, compact, autoFocus, pl
       ref.current.setSelectionRange(ref.current.value.length, ref.current.value.length);
     }
   }, [autoFocus]);
+  // grow with the text (one line to ~8 lines), then scroll inside the box; the page never has to scroll
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const max = parseFloat(getComputedStyle(el).lineHeight) * 8 + 24;
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, [q]);
   const submit = () => q.trim() && go("ask", { q: q.trim(), ch });
   return (
     <form
@@ -111,30 +120,36 @@ export function AskBox({ initial = "", chapter = "", big, compact, autoFocus, pl
             submit();
           } else if (e.key === "Escape" && onCancel) onCancel();
         }}
-        rows={big ? 2 : compact ? 1 : 2}
+        rows={1}
         placeholder={placeholder ?? "Ask a question about the book…"}
         aria-label="Your question"
       />
       <div className="askbox-row">
-        <label className="scope">
-          <span>Search in</span>
+        <label className="scope-pill" title="Where to search">
+          <span className="sr-only">Search in</span>
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 23H20" />
+          </svg>
           <select value={ch} onChange={(e) => setCh(e.target.value)}>
-            <option value="">the whole book</option>
+            <option value="">Whole book</option>
             {book.chapters.map((c) => (
               <option key={c.id} value={c.number}>
-                Chapter {c.number}: {c.title}
+                Ch {c.number} · {c.title}
               </option>
             ))}
           </select>
         </label>
+        {big && <span className="askbox-hint">Enter to ask · Shift + Enter for a new line</span>}
         <span className="askbox-actions">
           {onCancel && (
             <button className="btn ghost" type="button" onClick={onCancel}>
               Cancel
             </button>
           )}
-          <button className="btn primary" type="submit" disabled={!q.trim()}>
-            Ask
+          <button className="send-btn" type="submit" disabled={!q.trim()} aria-label="Ask" title="Ask (Enter)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
+            </svg>
           </button>
         </span>
       </div>
@@ -375,11 +390,10 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
           </ol>
         </section>
       )}
-      {(done || error) && (
-        <section className="follow-up">
-          <h2>Ask another question</h2>
-          <AskBox compact chapter={chapter} placeholder="Ask a follow-up or a new question…" />
-        </section>
+      {(done || error) && !editing && (
+        <div className="ask-dock">
+          <AskBox compact chapter={chapter} placeholder="Ask another question about the book…" />
+        </div>
       )}
       {open && <SourceDrawer source={open} onClose={() => setOpen(null)} />}
     </div>

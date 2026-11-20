@@ -128,15 +128,25 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .path span { color: var(--muted); font-size: 0.9rem; }
 
 /* ask box */
-.askbox { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 0.4rem; }
-.askbox:focus-within { border-color: var(--accent); }
-.askbox textarea { display: block; width: 100%; border: 0; resize: none; padding: 0.7rem 0.8rem; font-size: 1.05rem; background: transparent; }
+.askbox { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); padding: 0.35rem 0.4rem 0.4rem; transition: border-color 0.15s, box-shadow 0.15s; }
+.askbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), var(--shadow); }
+.askbox textarea { display: block; width: 100%; border: 0; resize: none; padding: 0.6rem 0.75rem 0.3rem; font: 400 1rem/1.5 var(--sans); color: var(--ink); background: transparent; overflow-y: hidden; scrollbar-width: thin; }
 .askbox textarea:focus { outline: none; }
-.askbox.big textarea { font-size: 1.2rem; }
-.askbox-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.2rem 0.3rem 0.2rem 0.8rem; flex-wrap: wrap; }
-.scope { display: flex; align-items: center; gap: 0.4rem; color: var(--muted); font-size: 0.88rem; flex: 1; min-width: 0; max-width: 460px; }
-.scope span { white-space: nowrap; }
-.scope select { border: 0; background: var(--sunken); padding: 0.3rem 0.5rem; font-size: 0.88rem; flex: 1; min-width: 0; width: 100%; text-overflow: ellipsis; }
+.askbox textarea::placeholder { color: var(--muted); }
+.askbox.big textarea { font-size: 1.0625rem; padding: 0.75rem 0.85rem 0.4rem; }
+.askbox-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.1rem 0.1rem 0 0.35rem; }
+.scope-pill { position: relative; display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: min(20rem, 62%); padding: 0.3rem 0.55rem 0.3rem 0.6rem; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-2); font-size: 0.82rem; cursor: pointer; }
+.scope-pill:hover, .scope-pill:focus-within { border-color: var(--muted); }
+.scope-pill svg { flex: none; color: var(--muted); }
+.scope-pill select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; padding: 0 1rem 0 0; font: inherit; color: inherit; min-width: 0; width: auto; field-sizing: content; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: right 0.35rem center, right 0.05rem center; background-size: 0.3rem 0.3rem; background-repeat: no-repeat; }
+.scope-pill select:focus { outline: none; }
+.askbox-hint { color: var(--muted); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.send-btn { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: none; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; transition: filter 0.15s, opacity 0.15s; }
+.send-btn:hover:not(:disabled) { filter: brightness(1.1); }
+.send-btn:disabled { background: var(--sunken); color: var(--muted); cursor: default; }
+.send-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 select { max-width: 100%; }
 
 /* ============================================================ answer */
@@ -150,10 +160,9 @@ select { max-width: 100%; }
 .askbox-actions { display: inline-flex; gap: 0.4rem; margin-left: auto; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { color: var(--ink); border-color: var(--line); }
-.askbox.compact { box-shadow: none; }
-.askbox.compact textarea { font-size: 1rem; padding: 0.6rem 0.7rem; }
-.follow-up { margin-top: 3rem; padding-top: 1.6rem; border-top: 1px solid var(--line); }
-.follow-up h2 { font-size: 1rem; margin: 0 0 0.7rem; }
+/* the "ask another question" box floats at the bottom of the answer page, always within reach */
+.ask-dock { position: sticky; bottom: 0; z-index: 5; margin-top: 2.5rem; padding: 1.4rem 0 calc(0.9rem + env(safe-area-inset-bottom, 0px)); background: linear-gradient(to bottom, transparent, var(--bg) 1.4rem); }
+.ask-dock .askbox { box-shadow: 0 2px 6px rgba(28, 27, 24, 0.06), 0 12px 32px rgba(28, 27, 24, 0.1); }
 .from-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 1.4rem; }
 .answer-body { transition: opacity 0.2s; }
 .answer-body.stale { opacity: 0.45; }
@@ -335,6 +344,7 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; padding: 0; accent-col
 }
 @media (max-width: 640px) {
   main { padding: 0 16px 60px; }
+  .askbox-hint { display: none; }
   .topbar { padding-left: 16px; padding-right: 16px; gap: 0.6rem; }
   .brand-text { display: none; }
   .mainnav { margin-left: auto; }
