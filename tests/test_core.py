@@ -93,6 +93,16 @@ def test_abstention_is_clean_and_partial_answers_survive():
     assert out["answer_markdown"].endswith("covered in this book.") and out["used_sources"] == ["S2"]
 
 
+def test_math_inside_code_spans_becomes_plain_symbols():
+    from bookrag.service import code_span_math
+
+    assert code_span_math(r"In `MAX-VALUE(state, $\alpha$, $\beta$)` we prune") == "In `MAX-VALUE(state, α, β)` we prune"
+    assert code_span_math(r"`$v \leftarrow \text{MAX}(v, x)$`") == "`v ← MAX(v, x)`"
+    # math outside code and fenced blocks are left alone
+    assert code_span_math(r"$\alpha$ and `MIN-VALUE`") == r"$\alpha$ and `MIN-VALUE`"
+    assert code_span_math("```\nv <- $x$\n```") == "```\nv <- $x$\n```"
+
+
 def test_split_compound_questions():
     from bookrag.retrieval.retriever import split_compound
 

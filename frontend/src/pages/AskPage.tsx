@@ -25,6 +25,20 @@ function splitCites(text: string): string {
   });
 }
 
+const TEX: Record<string, string> = {
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", theta: "θ", lambda: "λ", pi: "π", sigma: "σ",
+  leftarrow: "←", gets: "←", rightarrow: "→", infty: "∞", le: "≤", leq: "≤", ge: "≥", geq: "≥", neq: "≠",
+  times: "×", cdot: "·", text: "", mathrm: "", operatorname: "",
+};
+/** Math isn't rendered inside `code`; turn `MAX-VALUE(s, $\alpha$, $\beta$)` into `MAX-VALUE(s, α, β)`. */
+function codeSpanMath(text: string): string {
+  return text.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, body: string) =>
+    body.includes("$")
+      ? "`" + body.replace(/\$([^$]+)\$/g, (_m, m: string) => m.replace(/\\([A-Za-z]+)/g, (_k, k: string) => TEX[k] ?? k).replace(/[{}\\]/g, "")) + "`"
+      : span,
+  );
+}
+
 /** What to show while the answer streams: no placeholders, and nothing at all for an abstention. */
 function streamingText(text: string): string {
   if (/^\s*\**\s*NOT[_ ]IN[_ ]BOOK/i.test(text)) return "";
@@ -170,7 +184,7 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
   }, [question, chapter, mode, section, book.book_id]);
 
   const byLabel = new Map(sources.map((s) => [s.label!, s]));
-  const body = splitCites(done?.answer_markdown || (!done ? streamingText(text) : ""));
+  const body = codeSpanMath(splitCites(done?.answer_markdown || (!done ? streamingText(text) : "")));
   // citations are numbered 1, 2, 3... in the order they first appear in the answer
   const order = [...new Set([...body.matchAll(/\[S(\d+)\]/g)].map((m) => `S${m[1]}`))].filter((l) => byLabel.has(l));
   const citeNum = new Map(order.map((l, i) => [l, String(i + 1)]));

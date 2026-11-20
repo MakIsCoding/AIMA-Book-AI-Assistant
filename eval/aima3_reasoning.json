@@ -54,7 +54,16 @@
              {"about": "move ordering O(b^{m/2})", "gold": ["5.3.1"]},
              {"about": "Q-learning vs SARSA", "gold": ["21.3.2"]}],
    "figures": ["5.7", "21.8"], "equations": ["21.8", "21.9"], "pages": ["167", "844"],
-   "must": [["α|alpha"], ["β|beta"], ["prun"], ["SARSA"], ["on[- ]policy"], ["AlphaGo"]],
+   "must": [["α|alpha"], ["β|beta"], ["prun"], ["SARSA"], ["on[- ]policy"], ["AlphaGo|Monte Carlo|MCTS"]],
+   "must_not": [["policy network|value network|self-play"]]},
+
+  {"id": "B8-boss-test", "type": "partial", "expect": "partial",
+   "q": "In Chapter 5's ALPHA-BETA-SEARCH pseudocode, how do MAX-VALUE and MIN-VALUE use \\alpha and \\beta cutoffs to prune branches and what does perfect move ordering reduce the time complexity to; in Chapter 21, how does the update equation in Q-LEARNING-AGENT differ from SARSA when an agent follows an exploratory policy; and how does the textbook combine these two methods in AlphaGo's Monte Carlo Tree Search (MCTS)?",
+   "parts": [{"about": "alpha-beta cutoffs in MAX-VALUE / MIN-VALUE", "gold": ["5.3"]},
+             {"about": "perfect ordering: O(b^{m/2}), effective branching factor sqrt(b)", "gold": ["5.3.1"]},
+             {"about": "Q-learning (max) vs SARSA (action actually taken)", "gold": ["21.3.2"]}],
+   "figures": ["5.7", "21.8"], "equations": ["21.8", "21.9"], "pages": ["169", "170", "844"], "chunks": ["aima3:c00552"],
+   "must": [["α|alpha"], ["β|beta"], ["prun"], ["b\\^\\{?\\(?m\\s*/\\s*2|b\\^\\{\\\\frac\\{m\\}\\{2\\}"], ["SARSA"], ["AlphaGo|Monte Carlo|MCTS"]],
    "must_not": [["policy network|value network|self-play"]]},
 
   {"id": "R07-ids-why-preferred", "type": "inference", "expect": "answer",

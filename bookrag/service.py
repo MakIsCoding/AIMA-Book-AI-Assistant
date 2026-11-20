@@ -30,6 +30,30 @@ CHECK_RE = re.compile(r"\n*#{1,6}\s*Check yourself\b.*", re.I | re.S)
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([EF])(\d+)\s*\}\}|\[([EF])(\d+)\]")
 
 
+TEX_SYMBOLS = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "theta": "θ",
+    "lambda": "λ", "mu": "μ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "phi": "φ", "omega": "ω",
+    "Delta": "Δ", "Sigma": "Σ", "Pi": "Π", "Omega": "Ω", "Theta": "Θ", "Gamma": "Γ", "Lambda": "Λ",
+    "leftarrow": "←", "gets": "←", "rightarrow": "→", "to": "→", "infty": "∞", "le": "≤", "leq": "≤",
+    "ge": "≥", "geq": "≥", "neq": "≠", "ne": "≠", "times": "×", "cdot": "·", "prime": "′", "pm": "±",
+    "max": "max", "min": "min", "text": "", "mathrm": "", "operatorname": "", "mathit": "", "textit": "",
+}
+CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+
+
+def code_span_math(text: str) -> str:
+    """Math is never rendered inside `code`, so `MAX-VALUE(state, $\\alpha$, $\\beta$)` would show raw LaTeX.
+    Inside code spans, turn simple $...$ math into plain symbols: `MAX-VALUE(state, α, β)`."""
+    def plain(m: re.Match) -> str:
+        s = re.sub(r"\\([A-Za-z]+)", lambda k: TEX_SYMBOLS.get(k.group(1), k.group(1)), m.group(1))
+        return s.replace("{", "").replace("}", "").replace("\\", "")
+
+    def span(m: re.Match) -> str:
+        body = m.group(1)
+        return "`" + re.sub(r"\$([^$]+)\$", plain, body) + "`" if "$" in body else m.group(0)
+    return CODE_SPAN_RE.sub(span, text)
+
+
 def _ph(m: re.Match) -> tuple[str, str]:
     kind = m.group(1) or m.group(3)
     return kind, kind + (m.group(2) or m.group(4))
@@ -171,6 +195,11 @@ class StudyService:
         n_figs, max_figs = 0, min(8, 3 * max(1, n_subs - 1))
         for rank, h in enumerate(hits):
             take(h.chunk)
+            if h.chunk["kind"] == "figure" and (rank < n_expand or h.pinned):
+                # an algorithm/figure the question points at: include the prose around it, which explains it
+                for c in self._neighbours(h.chunk):
+                    take(c)
+                continue
             if h.chunk["kind"] != "text":
                 continue
             if rank < n_expand:
@@ -213,13 +242,23 @@ class StudyService:
                 ctx.figures.append({**f, "label": f"F{j}"})
         return ctx
 
-    def _neighbours(self, chunk: dict) -> list[dict]:
+    def _neighbours(self, chunk: dict, max_hops: int = 3) -> list[dict]:
+        """The nearest prose passage before and after `chunk` in the same section. Figures and algorithm
+        blocks float between paragraphs in the PDF, so step across them (keeping them too) to reach the
+        prose on the other side, e.g. 5.3.1 text -> Figure 5.7 -> 5.3.1 text."""
         book = self.lib.books[chunk["book_id"]]
         out = []
-        for nid in (chunk.get("next_id"), chunk.get("prev_id")):
-            n = book.chunk_by_id.get(nid) if nid else None
-            if n and n["section_id"] == chunk["section_id"] and n["kind"] in ("text", "equation", "figure"):
+        for key in ("next_id", "prev_id"):
+            cur = chunk
+            for _ in range(max_hops):
+                nid = cur.get(key)
+                n = book.chunk_by_id.get(nid) if nid else None
+                if not n or n["section_id"] != chunk["section_id"] or n["kind"] not in ("text", "equation", "figure"):
+                    break
                 out.append(n)
+                if n["kind"] == "text":
+                    break
+                cur = n
         return out
 
     def _figure_chunks(self, chunk: dict) -> list[dict]:
@@ -336,6 +375,7 @@ class StudyService:
                         "used_sources": [], "equations": {}, "figures": {}}
             text = f"*{self._plain(first)}*\n\n{after}"  # it abstained, then answered anyway: keep the answer
         text = SENTINEL_RE.sub("*Not covered in the passages found:* ", text)
+        text = code_span_math(text)
         # a "not covered" sentence has no source to cite
         text = re.sub(r"((?:doesn't|does not) appear to be covered in (?:this|the) book\.?)(?:\s*\[S\d+\])+", r"\1", text, flags=re.I)
         labels = {s["label"] for s in ctx.sources}

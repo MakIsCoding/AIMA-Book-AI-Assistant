@@ -93,6 +93,9 @@ def check_answer(item: dict, done: dict, n_sources: int) -> dict:
     # format, on everything the reader sees
     if GROUPED_CITE.search(shown):
         problems.append("grouped citation left raw")
+    no_fences = re.sub(r"```.*?```", "", shown, flags=re.S)
+    if any("$" in span for span in re.findall(r"`([^`\n]+)`", no_fences)):  # spans paired left to right
+        problems.append("raw $math$ inside a code span (shown unrendered)")
     if "NOT_IN_BOOK" in shown.upper().replace(" ", "_"):
         problems.append("NOT_IN_BOOK sentinel leaked")
     if abstained and re.search(r"check yourself", shown, re.I):

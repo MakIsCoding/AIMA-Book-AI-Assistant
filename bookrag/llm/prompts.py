@@ -25,6 +25,8 @@ Hard rules:
    book's notation inside $...$ exactly as written in the sources (same variable names, same subscripts).
 6. Figures and algorithms (pseudocode): write their placeholder, e.g. {{F2}}, on its own line. Do not rewrite
    pseudocode, but you may refer to its lines and function names (e.g. CHILD-NODE, POP) in your explanation.
+   Never put $...$ math inside `code` spans (it is not rendered there): write function signatures with plain
+   symbols, e.g. `MAX-VALUE(state, α, β)`, or keep the math outside the code span.
 7. Keep the book's terminology. When a key term appears for the first time, define it the way the book does.
 8. Only if the SOURCES contain nothing that answers any part of the question, reply with exactly one line:
    NOT_IN_BOOK: <one sentence on what the sources do cover>
