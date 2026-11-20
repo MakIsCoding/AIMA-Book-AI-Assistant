@@ -70,6 +70,8 @@ pip install torch --index-url https://download.pytorch.org/whl/cu130
 
 python -m bookrag.ingest books/aima3.toml --index   # ~10–30 min with formula OCR on a 4 GB GPU
 python -m bookrag.evaluate eval/aima3_retrieval.json # retrieval quality per mode
+python tests/evaluate_aima_rag.py                    # reasoning question bank: retrieval checks (no AI calls)
+python tests/evaluate_aima_rag.py --answers          # ...plus generated answers, format and abstention checks
 copy .env.example .env                               # add GEMINI_API_KEY
 python -m bookrag.api                                # http://localhost:8000
 

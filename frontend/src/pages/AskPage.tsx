@@ -12,6 +12,25 @@ const STARTERS = [
   "What is Bayes' rule and why is it useful?",
 ];
 
+/** [S7, S10] / [S1-S3] -> [S7][S10] / [S1][S2][S3], so grouped citations become badges too. */
+function splitCites(text: string): string {
+  return text.replace(/\[\s*S\d+(?:\s*(?:,|;|-|–|and)\s*S?\d+)+\s*\]/gi, (m) => {
+    const out: number[] = [];
+    for (const part of m.slice(1, -1).split(/\s*(?:,|;|and)\s*/i)) {
+      const r = part.match(/(\d+)\s*[-–]\s*S?(\d+)/i);
+      if (r && +r[1] < +r[2] && +r[2] - +r[1] <= 20) for (let i = +r[1]; i <= +r[2]; i++) out.push(i);
+      else for (const n of part.match(/\d+/g) ?? []) out.push(+n);
+    }
+    return [...new Set(out)].map((n) => `[S${n}]`).join("");
+  });
+}
+
+/** What to show while the answer streams: no placeholders, and nothing at all for an abstention. */
+function streamingText(text: string): string {
+  if (/^\s*\**\s*NOT[_ ]IN[_ ]BOOK/i.test(text)) return "";
+  return text.replace(/\{\{[EF]\d+\}\}|\[[EF]\d+\]/g, "").replace(/\**NOT[_ ]IN[_ ]BOOK\**:?\**\s*/gi, "*Not covered in the passages found:* ");
+}
+
 /* ------------------------------------------------------------------ ask box */
 export function AskBox({ initial = "", chapter = "", big }: { initial?: string; chapter?: string; big?: boolean }) {
   const { book } = useBook();
@@ -151,7 +170,7 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
   }, [question, chapter, mode, section, book.book_id]);
 
   const byLabel = new Map(sources.map((s) => [s.label!, s]));
-  const body = done?.answer_markdown || (!done ? text.replace(/\{\{[EF]\d+\}\}|\[[EF]\d+\]/g, "") : "");
+  const body = splitCites(done?.answer_markdown || (!done ? streamingText(text) : ""));
   // citations are numbered 1, 2, 3... in the order they first appear in the answer
   const order = [...new Set([...body.matchAll(/\[S(\d+)\]/g)].map((m) => `S${m[1]}`))].filter((l) => byLabel.has(l));
   const citeNum = new Map(order.map((l, i) => [l, String(i + 1)]));
@@ -169,7 +188,7 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
     const s = byLabel.get(label);
     return s ? color(s.chapter.number) : undefined;
   };
-  const thinking = !done && !text && !error;
+  const thinking = !done && !body && !error;
 
   return (
     <div className="answer-page">

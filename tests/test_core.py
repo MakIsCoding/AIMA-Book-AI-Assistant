@@ -65,3 +65,40 @@ def test_finalize_resolves_placeholders_and_drops_unknown_citations():
     assert "[[fig:aima3:fig:17.4]]" in alt["answer_markdown"] and "[[eq:aima3:eq:17.5]]" in alt["answer_markdown"]
     nib = svc.finalize("NOT_IN_BOOK: The sources discuss search only.", ctx)
     assert nib["not_in_book"] and "search" in nib["message"]
+
+
+def test_grouped_citations_become_single_badges():
+    n = StudyService.normalize_citations
+    assert n("a [S7, S10] b") == "a [S7][S10] b"
+    assert n("[S1, 2]") == "[S1][S2]"
+    assert n("[S1-S3]") == "[S1][S2][S3]"
+    assert n("[S2; S4] [S1 and S3] [Source 5]") == "[S2][S4] [S1][S3] [S5]"
+    assert n("see [E3] and [F2]") == "see [E3] and [F2]"  # placeholders untouched
+
+
+def test_abstention_is_clean_and_partial_answers_survive():
+    svc = StudyService.__new__(StudyService)
+    ctx = Context(sources=[{"label": f"S{i}", "equation_ids": []} for i in range(1, 11)])
+    # full abstention: no sentinel, no quiz, no citations or markdown in the notice
+    out = svc.finalize("NOT_IN_BOOK: The sources cover functionalism [S8], not DQN.\n\n### Check yourself\n"
+                       "1. What does functionalism say a mental state is [S8]?", ctx)
+    assert out["not_in_book"] and out["answer_markdown"] == ""
+    assert "[S" not in out["message"] and "Check yourself" not in out["message"] and "#" not in out["message"]
+    # partial: answer kept, grouped citations split, inline sentinel becomes a readable note
+    out = svc.finalize("Skolem functions depend on x [S3, S7].\n\nNOT_IN_BOOK: the occur check is not described.", ctx)
+    assert not out["not_in_book"] and out["used_sources"] == ["S3", "S7"]
+    assert "NOT_IN_BOOK" not in out["answer_markdown"] and "[S3][S7]" in out["answer_markdown"]
+    assert "Not covered in the passages found" in out["answer_markdown"]
+
+
+def test_split_compound_questions():
+    from bookrag.retrieval.retriever import split_compound
+
+    parts = split_compound("When converting sentences to CNF, why must existential variables be replaced by Skolem "
+                           "functions, and what happens during unification if the occurs check is omitted?")
+    assert len(parts) == 2 and "occurs check" in parts[1]
+    parts = split_compound("Why is policy evaluation linear, whereas the Bellman update in value iteration is "
+                           "nonlinear, and how does modified policy iteration approximate this step?")
+    assert len(parts) == 3
+    assert split_compound("What is A* search?") == ["What is A* search?"]
+    assert split_compound("How does alpha-beta pruning work and is it optimal?") == ["How does alpha-beta pruning work and is it optimal?"]

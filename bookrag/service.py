@@ -14,13 +14,18 @@ from typing import Iterator
 from .config import settings
 from .llm.gemini import Gemini, LLMNotConfigured, QuotaExhausted
 from .llm.prompts import BASE_RULES, MODE_INSTRUCTIONS, QUIZ_INSTRUCTIONS, QUIZ_SCHEMA, render_sources
-from .retrieval.retriever import Filters, Hit, Retriever, decompose
+from .retrieval.retriever import Filters, Hit, Retriever, decompose, split_compound
 from .retrieval.store import Library
 
-PROMPT_VERSION = "3"
+PROMPT_VERSION = "4"
 MIN_RELEVANCE = 0.02  # cross-encoder probability below which we say the book does not cover it
-CONTEXT_TOKENS = {"explain": 7000, "compare": 9000, "notes": 12000, "quiz": 9000}
+CONTEXT_TOKENS = {"explain": 9000, "compare": 10000, "notes": 12000, "quiz": 9000}
 CITE_RE = re.compile(r"\[S(\d+)\]")
+# grouped citations the model sometimes writes: [S7, S10]  [S1, 2]  [S1-S3]  [S2; S4]  [S1 and S3]  [Source 3]
+GROUP_CITE_RE = re.compile(
+    r"\[\s*(?:S|Source\s*)\d+(?:\s*(?:,|;|-|\u2013|\u2014|and|&)\s*(?:S|Source\s*)?\d+)*\s*\]", re.I)
+SENTINEL_RE = re.compile(r"\*{0,2}[ 	]*NOT[_ ]IN[_ ]BOOK[ 	]*\*{0,2}[ 	]*:?\*{0,2}[ 	]*", re.I)
+CHECK_RE = re.compile(r"\n*#{1,6}\s*Check yourself\b.*", re.I | re.S)
 # {{E3}} is the requested form; models sometimes write [E3] / [F5], which we accept too.
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([EF])(\d+)\s*\}\}|\[([EF])(\d+)\]")
 
@@ -120,14 +125,26 @@ class StudyService:
             retrieval = {"strategy": "scope_sample", "hits": [h.to_dict() for h in hits]}
         else:
             subs = decompose(question) if mode in ("compare", "explain") else [question]
-            if mode == "compare" and len(subs) == 1:
-                subs = [question]
+            strategy = "multi" if len(subs) > 1 else "single"
+            if len(subs) == 1 and mode in ("explain", "notes"):
+                parts = split_compound(question)
+                if len(parts) > 1:  # multi-part question: each part gets its own retrieval, plus the whole question
+                    subs, strategy = parts + [question], "multi_part"
+            # a chapter named anywhere in the question scopes every sub-question, not just the part that names it
+            refs = self.ret.references(question)
+            if len(subs) > 1 and refs.get("chapter") and not filters.chapters and not filters.sections:
+                filters = Filters(**{**filters.__dict__, "chapters": refs["chapter"]})
             k = 12 if len(subs) > 1 or mode in ("compare", "notes", "quiz") else 8
-            res = self.ret.multi_search(subs, filters, k=k) if len(subs) > 1 else self.ret.search(question, filters, k=k)
+            if len(subs) > 1:
+                res = self.ret.multi_search(subs, filters, k=k, noise_floor=True)
+            else:
+                res = self.ret.search(question, filters, k=k, noise_floor=True)
             hits = res["hits"]
-            retrieval = {"strategy": "multi" if len(subs) > 1 else "single", "subqueries": subs,
+            retrieval = {"strategy": strategy, "subqueries": subs,
                          "timing_ms": res.get("timing_ms"), "refs": res.get("refs"),
                          "hits": [h.to_dict() for h in hits]}
+            if len(subs) > 1:
+                budget += 2000 * (len(subs) - 1)
         ctx = Context(retrieval=retrieval)
         top = max((h.score for h in hits), default=0.0)
         ctx.low_confidence = bool(hits) and all(h.rerank is not None for h in hits) and top < MIN_RELEVANCE and not any(h.pinned for h in hits)
@@ -138,22 +155,37 @@ class StudyService:
         chosen: list[dict] = []
         used = 0
         seen: set[str] = set()
+
+        def take(c: dict) -> None:
+            nonlocal used
+            if c["chunk_id"] in seen:
+                return
+            cost = _approx_tokens(c["text"]) + 40
+            if used + cost > budget and chosen:
+                return
+            seen.add(c["chunk_id"])
+            used += cost
+            chosen.append(c)
+
+        n_expand = 5 if len(retrieval.get("subqueries") or []) > 1 else 3
+        n_figs = 0
         for rank, h in enumerate(hits):
-            group = [h.chunk]
-            if rank < 3 and h.chunk["kind"] == "text":  # small-to-big: neighbours of the best hits
-                book = self.lib.books[h.chunk["book_id"]]
-                for nid in (h.chunk.get("prev_id"), h.chunk.get("next_id")):
-                    if nid and nid in book.chunk_by_id:
-                        group.append(book.chunk_by_id[nid])
-            for c in group:
-                if c["chunk_id"] in seen:
-                    continue
-                cost = _approx_tokens(c["text"]) + 40
-                if used + cost > budget and chosen:
-                    continue
-                seen.add(c["chunk_id"])
-                used += cost
-                chosen.append(c)
+            take(h.chunk)
+            if h.chunk["kind"] != "text":
+                continue
+            if rank < n_expand:
+                # small-to-big: the passages just before and after a strong hit in the same section, so
+                # definitions, proofs and arguments that run across a chunk or page break stay whole
+                for c in self._neighbours(h.chunk):
+                    take(c)
+            if n_figs < 3 and (rank < n_expand or (h.rerank or 0) >= 0.5):
+                for c in self._figure_chunks(h.chunk):  # the pseudocode a strong passage refers to
+                    if c["chunk_id"] not in seen and n_figs < 3:
+                        take(c)
+                        n_figs += 1
+        # section cohesion: when several passages come from one section, fill short gaps between them
+        for c in self._gap_fill(chosen):
+            take(c)
         # present sources in reading order within each book (easier for the model to follow)
         chosen.sort(key=lambda c: c["chunk_id"])
         eq_ids: list[str] = []
@@ -175,6 +207,40 @@ class StudyService:
             if f:
                 ctx.figures.append({**f, "label": f"F{j}"})
         return ctx
+
+    def _neighbours(self, chunk: dict) -> list[dict]:
+        book = self.lib.books[chunk["book_id"]]
+        out = []
+        for nid in (chunk.get("next_id"), chunk.get("prev_id")):
+            n = book.chunk_by_id.get(nid) if nid else None
+            if n and n["section_id"] == chunk["section_id"] and n["kind"] in ("text", "equation", "figure"):
+                out.append(n)
+        return out
+
+    def _figure_chunks(self, chunk: dict) -> list[dict]:
+        """Algorithm/figure chunks that a passage points to ("see Figure 3.11"), so the model can read the pseudocode."""
+        if not hasattr(self, "_fig_chunk"):
+            self._fig_chunk = {f: c for c in self.ret.chunks if c["kind"] == "figure" for f in c["figure_ids"]}
+        out = []
+        for fid in chunk.get("figure_ids", []):
+            fc = self._fig_chunk.get(fid)
+            if fc and fc["chunk_id"] != chunk["chunk_id"] and fc["chapter_number"] == chunk["chapter_number"]:
+                out.append(fc)
+        return out[:2]
+
+    def _gap_fill(self, chosen: list[dict], max_gap: int = 2) -> list[dict]:
+        idx = self.ret.idx_by_id
+        by_sec: dict[str, list[int]] = {}
+        for c in chosen:
+            if c["kind"] != "section_card" and c["chunk_id"] in idx:
+                by_sec.setdefault(c["section_id"], []).append(idx[c["chunk_id"]])
+        out = []
+        for sec, ids in by_sec.items():
+            ids.sort()
+            for a, b in zip(ids, ids[1:]):
+                if 1 < b - a <= max_gap + 1:
+                    out += [self.ret.chunks[i] for i in range(a + 1, b) if self.ret.chunks[i]["section_id"] == sec]
+        return out
 
     def _scope_chunks(self, filters: Filters, cards: bool = False) -> list[dict]:
         mask = self.ret._mask(filters)
@@ -224,13 +290,47 @@ class StudyService:
         prompt = render_sources(ctx.sources, ctx.equations, ctx.figures) + f"\n\nSTUDENT REQUEST ({mode}):\n{q}"
         return system, prompt
 
+    @staticmethod
+    def normalize_citations(text: str) -> str:
+        """[S7, S10] -> [S7][S10];  [S1-S3] -> [S1][S2][S3];  [S1, 2] -> [S1][S2]."""
+        def expand(m: re.Match) -> str:
+            body = m.group(0)[1:-1]
+            out: list[int] = []
+            for tok in re.split(r"\s*(?:,|;|\band\b|&)\s*", body, flags=re.I):
+                rng = re.match(r"\D*(\d+)\s*[-\u2013\u2014]\s*\D*(\d+)", tok)
+                if rng and int(rng.group(1)) < int(rng.group(2)) <= int(rng.group(1)) + 20:
+                    out += list(range(int(rng.group(1)), int(rng.group(2)) + 1))
+                else:
+                    out += [int(n) for n in re.findall(r"\d+", tok)]
+            return "".join(f"[S{n}]" for n in dict.fromkeys(out))
+        return GROUP_CITE_RE.sub(expand, text)
+
+    @staticmethod
+    def _plain(text: str) -> str:
+        """One clean sentence for a notice: no markdown, no citations, no trailing quiz."""
+        text = CHECK_RE.sub("", text)
+        text = re.sub(r"\s*(?:\[S\d+\]|\{\{\s*[EF]\d+\s*\}\}|\[[EF]\d+\])", "", text)
+        text = re.sub(r"[#*_`>]+", "", text)
+        text = re.sub(r"\s+", " ", text).strip()
+        m = re.match(r"(.{20,400}?[.!?])(\s|$)", text)
+        return (m.group(1) if m else text[:300]).strip()
+
     def finalize(self, raw: str, ctx: Context) -> dict:
-        """Resolve placeholders, validate citations, report which sources were used."""
-        text = raw.strip()
-        if text.startswith("NOT_IN_BOOK"):
-            return {"answer_markdown": "", "not_in_book": True,
-                    "message": text.split(":", 1)[-1].strip() or "The book excerpts found do not answer this question.",
-                    "used_sources": [], "equations": {}, "figures": {}}
+        """Resolve placeholders, validate citations, report which sources were used.
+
+        Abstention: the model replies "NOT_IN_BOOK: ..." when the sources don't answer at all. That
+        sentinel is never shown to the reader. A full abstention becomes a short notice (no quiz, no
+        citations); a sentinel inside an otherwise good answer becomes a plain "not covered" note."""
+        text = self.normalize_citations(raw.strip())
+        lead = SENTINEL_RE.match(text)
+        if lead:
+            first, _, after = text[lead.end():].partition("\n\n")
+            if len(CHECK_RE.sub("", after).strip()) < 200:  # nothing substantive besides the abstention
+                return {"answer_markdown": "", "not_in_book": True,
+                        "message": self._plain(first) or "The book excerpts found do not answer this question.",
+                        "used_sources": [], "equations": {}, "figures": {}}
+            text = f"*{self._plain(first)}*\n\n{after}"  # it abstained, then answered anyway: keep the answer
+        text = SENTINEL_RE.sub("*Not covered in the passages found:* ", text)
         labels = {s["label"] for s in ctx.sources}
         eq_map = {e["label"]: e for e in ctx.equations}
         fig_map = {f["label"]: f for f in ctx.figures}

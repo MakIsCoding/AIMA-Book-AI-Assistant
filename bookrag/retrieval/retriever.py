@@ -151,8 +151,22 @@ class Retriever:
         return self.embedder.encode(texts, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False).astype(np.float32)
 
     # ------------------------------------------------------------ search
+    def _drop_noise(self, ordered: list[int], rr: dict[int, float], pinned: list[int]) -> list[int]:
+        """Section/chapter cohesion: when the query has clearly relevant passages, drop weak passages
+        from chapters none of the strong passages come from, so they don't take context slots."""
+        top = max(rr.values())
+        if top < 0.5:
+            return ordered
+        strong_chapters = {self.chunks[i]["chapter_number"] for i, p in rr.items() if p >= 0.5}
+        out = []
+        for i in ordered:
+            p = rr.get(i, 0.0)
+            if i in pinned or p >= 0.15 or (p >= 0.02 and self.chunks[i]["chapter_number"] in strong_chapters):
+                out.append(i)
+        return out
+
     def search(self, query: str, filters: Filters | None = None, k: int = 8, pool: int = 60, rerank: bool = True,
-               max_per_section: int = 2, rrf_k: int = 60) -> dict:
+               max_per_section: int = 2, rrf_k: int = 60, noise_floor: bool = False) -> dict:
         t0 = time.perf_counter()
         f = filters or Filters()
         refs = self.references(query)
@@ -193,15 +207,20 @@ class Retriever:
             top = candidates[: settings.rerank_pool]
             scores = self.reranker.predict([(query, dense_text(self.chunks[i])) for i in top], batch_size=16,
                                            show_progress_bar=False)
-            rr = {i: float(s) for i, s in zip(top, scores)}
+            # the cross-encoder returns logits; map to probabilities so scores are comparable across queries
+            rr = {i: float(1.0 / (1.0 + np.exp(-float(s)))) for i, s in zip(top, scores)}
         t2 = time.perf_counter()
 
         def final(i: int) -> float:
             if i in pinned:
                 return 10.0 + (rr.get(i, 0.0))
-            return rr[i] if i in rr else rrf.get(i, 0.0) * 0.01
+            if rr:  # anything the cross-encoder did not score ranks below everything it did
+                return rr[i] if i in rr else rrf.get(i, 0.0) - 1.0
+            return rrf.get(i, 0.0)
 
         ordered = sorted(candidates, key=lambda i: -final(i))
+        if noise_floor and rr:
+            ordered = self._drop_noise(ordered, rr, pinned)
         hits: list[Hit] = []
         per_section: dict[str, int] = {}
         for i in ordered:
@@ -219,25 +238,35 @@ class Retriever:
             "top_score": hits[0].score if hits else 0.0,
         }
 
-    def multi_search(self, queries: list[str], filters: Filters | None = None, k: int = 10, per_query: int = 5) -> dict:
-        """Retrieve each sub-question separately and interleave, so every topic is represented."""
+    def multi_search(self, queries: list[str], filters: Filters | None = None, k: int = 10, per_query: int = 5,
+                     noise_floor: bool = False, guaranteed: int = 2) -> dict:
+        """Retrieve each sub-question separately, then merge with reciprocal rank fusion.
+        The top `guaranteed` passages of every sub-question are always kept, so each part of a
+        multi-part question gets its own evidence even when another part dominates the scores."""
         if len(queries) == 1:
-            return self.search(queries[0], filters, k=k)
-        results = [self.search(q, filters, k=per_query) for q in queries]
-        merged: list[Hit] = []
-        seen: set[str] = set()
-        for rank in range(per_query):
+            return self.search(queries[0], filters, k=k, noise_floor=noise_floor)
+        results = [self.search(q, filters, k=per_query, noise_floor=noise_floor) for q in queries]
+        fused: dict[str, float] = {}
+        best: dict[str, Hit] = {}
+        for res in results:
+            for r, h in enumerate(res["hits"], 1):
+                cid = h.chunk["chunk_id"]
+                fused[cid] = fused.get(cid, 0.0) + 1.0 / (60 + r)
+                if cid not in best or h.score > best[cid].score:
+                    best[cid] = h
+        must: list[str] = []
+        for rank in range(guaranteed):  # interleave so no sub-question loses its best passages
             for res in results:
                 if rank < len(res["hits"]):
-                    h = res["hits"][rank]
-                    if h.chunk["chunk_id"] not in seen:
-                        seen.add(h.chunk["chunk_id"])
-                        merged.append(h)
+                    must.append(res["hits"][rank].chunk["chunk_id"])
+        order = list(dict.fromkeys(must + sorted(fused, key=lambda c: -fused[c])))
+        merged = [best[c] for c in order][: max(k, len(set(must)))]
         return {
-            "query": " | ".join(queries), "hits": merged[:k], "refs": {}, "subqueries": queries,
+            "query": " | ".join(queries), "hits": merged, "refs": {}, "subqueries": queries,
             "timing_ms": {"retrieve": sum(r["timing_ms"]["retrieve"] for r in results if isinstance(r["timing_ms"], dict)),
                           "rerank": sum(r["timing_ms"]["rerank"] for r in results if isinstance(r["timing_ms"], dict))},
             "top_score": min((r.get("top_score", 0.0) for r in results), default=0.0),
+            "sub_top": [r.get("top_score", 0.0) for r in results],
         }
 
 
@@ -266,3 +295,32 @@ def decompose(question: str) -> list[str]:
                 subs = [s for s in more if s] + [b]
             return [s for s in subs if len(s) > 2][:4] + [q]
     return [q]
+
+
+# Clause boundaries in multi-part questions: a second question mark, "whereas", "; ", or
+# ", and why/how/what ..." style joins. Splitting lets each part get its own retrieval.
+CLAUSE_RE = re.compile(
+    r"\?\s+(?=\S)"
+    r"|,?\s+whereas\s+|,\s+while\s+"
+    r"|;\s+"
+    r"|,?\s+(?:and|but)\s+(?:also\s+)?(?=(?:what|why|how|when|where|which|who|whom|whose|does|do|did|is|are|was|were|can|could|should|would|will)\s)",
+    re.I,
+)
+_CONTENT = re.compile(r"[A-Za-z][A-Za-z0-9*'-]+")
+
+
+def split_compound(question: str, max_parts: int = 3) -> list[str]:
+    """Split a multi-part question into its parts (no LLM). Returns [question] when it is a single ask."""
+    q = question.strip()
+    parts = [p.strip(" ,;") for p in CLAUSE_RE.split(q) if p and p.strip(" ,;")]
+    merged: list[str] = []
+    for p in parts:
+        if merged and len(_CONTENT.findall(p)) < 4:  # too short to stand alone: keep with the previous part
+            merged[-1] = f"{merged[-1]} {p}"
+        else:
+            merged.append(p)
+    if len(merged) < 2:
+        return [q]
+    if len(merged) > max_parts:
+        merged = merged[: max_parts - 1] + [" ".join(merged[max_parts - 1:])]
+    return merged
