@@ -89,6 +89,8 @@ def test_abstention_is_clean_and_partial_answers_survive():
     assert not out["not_in_book"] and out["used_sources"] == ["S3", "S7"]
     assert "NOT_IN_BOOK" not in out["answer_markdown"] and "[S3][S7]" in out["answer_markdown"]
     assert "Not covered in the passages found" in out["answer_markdown"]
+    out = svc.finalize("Minimax backs up values [S2].\n\nAlphaGo doesn't appear to be covered in this book [S1][S8].", ctx)
+    assert out["answer_markdown"].endswith("covered in this book.") and out["used_sources"] == ["S2"]
 
 
 def test_split_compound_questions():
@@ -102,3 +104,14 @@ def test_split_compound_questions():
     assert len(parts) == 3
     assert split_compound("What is A* search?") == ["What is A* search?"]
     assert split_compound("How does alpha-beta pruning work and is it optimal?") == ["How does alpha-beta pruning work and is it optimal?"]
+
+
+def test_multi_part_questions_are_not_comparisons():
+    q = ("In Chapter 5, how does alpha-beta prune branches; and in Chapter 21, how does Q-learning differ from "
+         "SARSA; and how does the textbook combine these in AlphaGo?")
+    assert StudyService.detect_mode(q) == "explain"
+    assert StudyService.detect_mode("Compare value iteration and policy iteration") == "compare"
+    from bookrag.retrieval.retriever import split_compound
+
+    parts = split_compound(q)
+    assert len(parts) == 3 and parts[1].startswith("in Chapter 21") and "AlphaGo" in parts[2]

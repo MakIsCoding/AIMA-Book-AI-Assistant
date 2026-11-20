@@ -14,10 +14,10 @@ from typing import Iterator
 from .config import settings
 from .llm.gemini import Gemini, LLMNotConfigured, QuotaExhausted
 from .llm.prompts import BASE_RULES, MODE_INSTRUCTIONS, QUIZ_INSTRUCTIONS, QUIZ_SCHEMA, render_sources
-from .retrieval.retriever import Filters, Hit, Retriever, decompose, split_compound
+from .retrieval.retriever import Filters, Hit, Retriever, decompose, is_comparison, split_compound
 from .retrieval.store import Library
 
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "5"
 MIN_RELEVANCE = 0.02  # cross-encoder probability below which we say the book does not cover it
 CONTEXT_TOKENS = {"explain": 9000, "compare": 10000, "notes": 12000, "quiz": 9000}
 CITE_RE = re.compile(r"\[S(\d+)\]")
@@ -124,19 +124,18 @@ class StudyService:
             hits = self._scope_sample(filters, 14)
             retrieval = {"strategy": "scope_sample", "hits": [h.to_dict() for h in hits]}
         else:
-            subs = decompose(question) if mode in ("compare", "explain") else [question]
+            subs = decompose(question) if mode == "compare" else [question]
             strategy = "multi" if len(subs) > 1 else "single"
             if len(subs) == 1 and mode in ("explain", "notes"):
                 parts = split_compound(question)
                 if len(parts) > 1:  # multi-part question: each part gets its own retrieval, plus the whole question
                     subs, strategy = parts + [question], "multi_part"
-            # a chapter named anywhere in the question scopes every sub-question, not just the part that names it
-            refs = self.ret.references(question)
-            if len(subs) > 1 and refs.get("chapter") and not filters.chapters and not filters.sections:
-                filters = Filters(**{**filters.__dict__, "chapters": refs["chapter"]})
+            # chapters named in the question: each part keeps the chapter it names; parts naming none stay
+            # within the named chapters
+            scope = list(dict.fromkeys(self.ret.references(question).get("chapter", [])))
             k = 12 if len(subs) > 1 or mode in ("compare", "notes", "quiz") else 8
             if len(subs) > 1:
-                res = self.ret.multi_search(subs, filters, k=k, noise_floor=True)
+                res = self.ret.multi_search(subs, filters, k=k, noise_floor=True, scope_chapters=scope)
             else:
                 res = self.ret.search(question, filters, k=k, noise_floor=True)
             hits = res["hits"]
@@ -167,8 +166,9 @@ class StudyService:
             used += cost
             chosen.append(c)
 
-        n_expand = 5 if len(retrieval.get("subqueries") or []) > 1 else 3
-        n_figs = 0
+        n_subs = len(retrieval.get("subqueries") or [])
+        n_expand = 5 if n_subs > 1 else 3
+        n_figs, max_figs = 0, min(8, 3 * max(1, n_subs - 1))
         for rank, h in enumerate(hits):
             take(h.chunk)
             if h.chunk["kind"] != "text":
@@ -178,9 +178,9 @@ class StudyService:
                 # definitions, proofs and arguments that run across a chunk or page break stay whole
                 for c in self._neighbours(h.chunk):
                     take(c)
-            if n_figs < 3 and (rank < n_expand or (h.rerank or 0) >= 0.5):
+            if n_figs < max_figs and (rank < n_expand or (h.rerank or 0) >= 0.5):
                 for c in self._figure_chunks(h.chunk):  # the pseudocode a strong passage refers to
-                    if c["chunk_id"] not in seen and n_figs < 3:
+                    if c["chunk_id"] not in seen and n_figs < max_figs:
                         take(c)
                         n_figs += 1
         # section cohesion: when several passages come from one section, fill short gaps between them
@@ -190,11 +190,16 @@ class StudyService:
         chosen.sort(key=lambda c: c["chunk_id"])
         eq_ids: list[str] = []
         fig_ids: list[str] = []
+        hit_ids = [h.chunk["chunk_id"] for h in hits]
         for i, c in enumerate(chosen, 1):
             meta = self.chunk_meta(c)
             meta["label"] = f"S{i}"
-            meta["is_hit"] = any(h.chunk["chunk_id"] == c["chunk_id"] for h in hits)
+            meta["is_hit"] = c["chunk_id"] in hit_ids
             ctx.sources.append(meta)
+        # equations/figures of the best-ranked passages first, so a cross-chapter question never loses the
+        # later chapter's figures to the cap
+        by_rank = sorted(chosen, key=lambda c: hit_ids.index(c["chunk_id"]) if c["chunk_id"] in hit_ids else len(hit_ids))
+        for c in by_rank:
             eq_ids += [e for e in c.get("equation_ids", []) if e not in eq_ids]
             fig_ids += [f for f in c.get("figure_ids", []) if f not in fig_ids]
         for j, eid in enumerate(eq_ids[:40], 1):
@@ -202,7 +207,7 @@ class StudyService:
             if e:
                 src = next((s["label"] for s in ctx.sources if eid in s["equation_ids"]), "")
                 ctx.equations.append({**e, "label": f"E{j}", "source_label": src})
-        for j, fid in enumerate(fig_ids[:20], 1):
+        for j, fid in enumerate(fig_ids[:30], 1):
             f = self.figure_payload(fid)
             if f:
                 ctx.figures.append({**f, "label": f"F{j}"})
@@ -331,6 +336,8 @@ class StudyService:
                         "used_sources": [], "equations": {}, "figures": {}}
             text = f"*{self._plain(first)}*\n\n{after}"  # it abstained, then answered anyway: keep the answer
         text = SENTINEL_RE.sub("*Not covered in the passages found:* ", text)
+        # a "not covered" sentence has no source to cite
+        text = re.sub(r"((?:doesn't|does not) appear to be covered in (?:this|the) book\.?)(?:\s*\[S\d+\])+", r"\1", text, flags=re.I)
         labels = {s["label"] for s in ctx.sources}
         eq_map = {e["label"]: e for e in ctx.equations}
         fig_map = {f["label"]: f for f in ctx.figures}
@@ -339,10 +346,15 @@ class StudyService:
 
         def sub(m: re.Match) -> str:
             kind, n = _ph(m)
+            # each equation / figure is shown once, even if the model places it twice
             if kind == "E" and n in eq_map:
+                if eq_map[n]["eq_id"] in used_eq:
+                    return ""
                 used_eq[eq_map[n]["eq_id"]] = eq_map[n]
                 return f"\n\n[[eq:{eq_map[n]['eq_id']}]]\n\n"
             if kind == "F" and n in fig_map:
+                if fig_map[n]["fig_id"] in used_fig:
+                    return ""
                 used_fig[fig_map[n]["fig_id"]] = fig_map[n]
                 return f"\n\n[[fig:{fig_map[n]['fig_id']}]]\n\n"
             return ""
@@ -358,13 +370,18 @@ class StudyService:
     def _sources_payload(self, ctx: Context) -> list[dict]:
         return [{k: v for k, v in s.items()} for s in ctx.sources]
 
+    @staticmethod
+    def detect_mode(question: str, mode: str = "explain") -> str:
+        """"compare X and Y" / "difference between ..." is answered as a comparison; a question that just has
+        several parts (joined by ";", "and why ...", ...) stays an explanation, answered part by part."""
+        return "compare" if mode == "explain" and is_comparison(question) else mode
+
     def ask_stream(self, question: str, mode: str = "explain", filters: Filters | None = None,
                    api_key: str | None = None, scope_label: str = "") -> Iterator[dict]:
         filters = filters or Filters()
         if mode not in MODE_INSTRUCTIONS:
             raise ValueError(f"unknown mode {mode}")
-        if mode == "explain" and len(decompose(question)) > 1:
-            mode = "compare"  # "compare X and Y" / "difference between ..." detected automatically
+        mode = self.detect_mode(question, mode)
         key = self._cache_key("ask", question, mode, filters, scope_label)
         cached = self.cache.get(key)
         if cached:

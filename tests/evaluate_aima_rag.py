@@ -122,6 +122,8 @@ def check_answer(item: dict, done: dict, n_sources: int) -> dict:
     else:
         if abstained:
             content.append("false abstention")
+        elif hedged:
+            content.append("says part of the question is not covered, but the book covers every part")
     if not abstained:
         for group in item.get("must", []):
             if not any(re.search(rx, body, re.I) for rx in group):
@@ -183,9 +185,9 @@ def main() -> None:
     rows = []
     for n, item in enumerate(items, 1):
         t0 = time.perf_counter()
-        from bookrag.retrieval.retriever import Filters, decompose
+        from bookrag.retrieval.retriever import Filters
 
-        mode = "compare" if len(decompose(item["q"])) > 1 else "explain"
+        mode = svc.detect_mode(item["q"])
         ctx = svc.build_context(item["q"], mode, Filters())
         row = {"id": item["id"], "type": item.get("type"), "expect": item.get("expect"),
                "retrieval": check_retrieval(item, ctx), "strategy": ctx.retrieval.get("strategy"),

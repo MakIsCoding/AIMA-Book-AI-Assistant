@@ -31,6 +31,10 @@ REF_PATTERNS = [
 ]
 
 
+# an algorithm name in the book's pseudocode style: capitals joined by hyphens (at least one hyphen)
+ALGO_RE = re.compile(r"(?<![\w-])[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?![\w-])")
+
+
 @dataclass
 class Hit:
     chunk: dict
@@ -126,6 +130,10 @@ class Retriever:
         for kind, rx in REF_PATTERNS:
             for m in rx.finditer(query):
                 refs.setdefault(kind, []).append(m.group(1))
+        # pseudocode names written the book's way (ALPHA-BETA-SEARCH, Q-LEARNING-AGENT): pin the defining figure
+        algos = [m.group(0) for m in ALGO_RE.finditer(query)]
+        if algos:
+            refs["algorithm"] = list(dict.fromkeys(algos))
         return refs
 
     def _pinned(self, refs: dict[str, list[str]], mask: np.ndarray) -> list[int]:
@@ -144,6 +152,10 @@ class Retriever:
                     out.append(i)
             for num in refs.get("section", []):
                 if c["section_id"].endswith(":" + num) and c["ordinal"] in (0, 1):
+                    out.append(i)
+            if c["kind"] == "figure" and refs.get("algorithm"):
+                text = re.sub(r"\s+", "", c["text"])
+                if any(f"function{name}(" in text for name in refs["algorithm"]):
                     out.append(i)
         return list(dict.fromkeys(out))[:6]
 
@@ -239,13 +251,22 @@ class Retriever:
         }
 
     def multi_search(self, queries: list[str], filters: Filters | None = None, k: int = 10, per_query: int = 5,
-                     noise_floor: bool = False, guaranteed: int = 2) -> dict:
+                     noise_floor: bool = False, guaranteed: int = 2, scope_chapters: list[str] | None = None) -> dict:
         """Retrieve each sub-question separately, then merge with reciprocal rank fusion.
         The top `guaranteed` passages of every sub-question are always kept, so each part of a
         multi-part question gets its own evidence even when another part dominates the scores."""
         if len(queries) == 1:
             return self.search(queries[0], filters, k=k, noise_floor=noise_floor)
-        results = [self.search(q, filters, k=per_query, noise_floor=noise_floor) for q in queries]
+        base = filters or Filters()
+
+        def sub_filters(q: str) -> Filters:
+            # a part that names its chapter ("in Chapter 21, ...") is searched in that chapter (search() does
+            # this itself); a part that names none stays within the chapters the whole question names
+            if scope_chapters and not base.chapters and not base.sections and not self.references(q).get("chapter"):
+                return Filters(**{**base.__dict__, "chapters": list(scope_chapters)})
+            return base
+
+        results = [self.search(q, sub_filters(q), k=per_query, noise_floor=noise_floor) for q in queries]
         fused: dict[str, float] = {}
         best: dict[str, Hit] = {}
         for res in results:
@@ -279,6 +300,11 @@ COMPARE_RE = [
 ]
 
 
+def is_comparison(question: str) -> bool:
+    """True for "compare X and Y" / "difference between X and Y" style questions (answered as a comparison)."""
+    return any(rx.search(question.strip()) for rx in COMPARE_RE)
+
+
 def decompose(question: str) -> list[str]:
     """Split cross-referencing questions into per-topic sub-queries (no LLM call needed)."""
     q = question.strip()
@@ -300,7 +326,7 @@ def decompose(question: str) -> list[str]:
 # Clause boundaries in multi-part questions: a second question mark, "whereas", "; ", or
 # ", and why/how/what ..." style joins. Splitting lets each part get its own retrieval.
 CLAUSE_RE = re.compile(
-    r"\?\s+(?=\S)"
+    r"\?\s+(?=\S)|\n+"
     r"|,?\s+whereas\s+|,\s+while\s+"
     r"|;\s+"
     r"|,?\s+(?:and|but)\s+(?:also\s+)?(?=(?:what|why|how|when|where|which|who|whom|whose|does|do|did|is|are|was|were|can|could|should|would|will)\s)",
@@ -309,10 +335,11 @@ CLAUSE_RE = re.compile(
 _CONTENT = re.compile(r"[A-Za-z][A-Za-z0-9*'-]+")
 
 
-def split_compound(question: str, max_parts: int = 3) -> list[str]:
+def split_compound(question: str, max_parts: int = 4) -> list[str]:
     """Split a multi-part question into its parts (no LLM). Returns [question] when it is a single ask."""
     q = question.strip()
-    parts = [p.strip(" ,;") for p in CLAUSE_RE.split(q) if p and p.strip(" ,;")]
+    parts = [re.sub(r"^(?:and|but|also)\s+", "", p.strip(" ,;"), flags=re.I) for p in CLAUSE_RE.split(q)
+             if p and p.strip(" ,;")]
     merged: list[str] = []
     for p in parts:
         if merged and len(_CONTENT.findall(p)) < 4:  # too short to stand alone: keep with the previous part

@@ -14,7 +14,10 @@ Hard rules:
    ("this follows from ..."). The student may use different words or spellings than the book (for example
    "occurs check" for the book's "occur check"); match the concept, not the exact wording.
 3. Multi-part questions: answer every part in turn. If the sources answer some parts but not others, answer the
-   parts they cover in full, then say in one plain sentence which part the book excerpts do not cover.
+   parts they cover in full (with their equations, algorithms and citations), and for each uncovered part write one
+   plain sentence naming that topic: "<topic> doesn't appear to be covered in this book." Do not explain the
+   uncovered topic from your own knowledge, and do not use NOT_IN_BOOK for a partly covered question. Never say a
+   part is not covered when the sources do cover it.
 4. Cite every factual sentence with source markers placed at the end of the sentence. Each marker holds exactly one
    source: write [S2][S5], never [S2, S5] or [S2-S5].
 5. Equations: to show any numbered or displayed equation from the sources, write its placeholder on its own line,

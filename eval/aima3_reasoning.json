@@ -40,6 +40,23 @@
    "parts": [],
    "must_not": [["replay buffer|target network|attention head|query.{0,20}key.{0,20}value|multi-head"]]},
 
+  {"id": "B7A-cross-chapter-alphabeta-qlearning", "type": "cross_chapter", "expect": "answer",
+   "q": "In Chapter 5's ALPHA-BETA-SEARCH pseudocode, how do MAX-VALUE and MIN-VALUE prune branches using \\alpha and \\beta cutoffs and why does best-first move ordering reduce complexity to O(b^{m/2}); and in Chapter 21, how does the TD update equation in Q-LEARNING-AGENT differ from on-policy SARSA when the agent explores?",
+   "parts": [{"about": "alpha-beta: MAX-VALUE prunes when v >= beta, MIN-VALUE when v <= alpha", "gold": ["5.3"]},
+             {"about": "best move ordering examines O(b^{m/2}) nodes", "gold": ["5.3.1"]},
+             {"about": "Q-learning backs up the best next action (max); SARSA the action actually taken (on-policy)", "gold": ["21.3.2"]}],
+   "figures": ["5.7", "21.8"], "equations": ["21.8", "21.9"], "pages": ["167", "170", "844"],
+   "must": [["α|alpha"], ["β|beta"], ["prun"], ["m\\s*/\\s*2|\\\\frac\\{m\\}\\{2\\}"], ["SARSA"], ["on[- ]policy"], ["max"]]},
+
+  {"id": "B7B-cross-chapter-partial-alphago", "type": "partial", "expect": "partial",
+   "q": "In Chapter 5's ALPHA-BETA-SEARCH pseudocode, how do MAX-VALUE and MIN-VALUE prune branches using \\alpha and \\beta cutoffs and why does best-first move ordering reduce complexity to O(b^{m/2}); and in Chapter 21, how does the TD update equation in Q-LEARNING-AGENT differ from on-policy SARSA when the agent explores; and how does the textbook combine these two methods in AlphaGo's Monte Carlo Tree Search (MCTS)?",
+   "parts": [{"about": "alpha-beta pruning with alpha and beta cutoffs", "gold": ["5.3"]},
+             {"about": "move ordering O(b^{m/2})", "gold": ["5.3.1"]},
+             {"about": "Q-learning vs SARSA", "gold": ["21.3.2"]}],
+   "figures": ["5.7", "21.8"], "equations": ["21.8", "21.9"], "pages": ["167", "844"],
+   "must": [["α|alpha"], ["β|beta"], ["prun"], ["SARSA"], ["on[- ]policy"], ["AlphaGo"]],
+   "must_not": [["policy network|value network|self-play"]]},
+
   {"id": "R07-ids-why-preferred", "type": "inference", "expect": "answer",
    "q": "Iterative deepening search regenerates the shallow levels of the tree many times. Why does the book still call it the preferred uninformed method when the search space is large and the depth of the solution is unknown?",
    "parts": [{"about": "most nodes are at the bottom level, so repeated generation costs little; memory like DFS", "gold": ["3.4.5"]}],
