@@ -305,7 +305,7 @@ export const api = {
 
 /** POST /api/ask and parse its server-sent events. */
 export async function askStream(
-  body: { question: string; mode: string; filters: Filters; scope_label: string },
+  body: { question: string; mode: string; filters: Filters; scope_label: string; fresh?: boolean },
   onEvent: (ev: AskEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

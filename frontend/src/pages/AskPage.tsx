@@ -39,6 +39,12 @@ function codeSpanMath(text: string): string {
   );
 }
 
+/** Questions are plain text, so show simple LaTeX the student typed as symbols: "$\\alpha$" -> "α". */
+function plainMath(text: string): string {
+  const sym = (m: string) => m.replace(/\\([A-Za-z]+)/g, (_k, k: string) => TEX[k] ?? k).replace(/[{}]/g, "");
+  return text.replace(/\$([^$]{1,40})\$/g, (_m, m: string) => sym(m)).replace(/\\(alpha|beta|gamma|delta|epsilon|theta|lambda|pi|sigma)\b/g, (_m, k: string) => TEX[k]);
+}
+
 /** What to show while the answer streams: no placeholders, and nothing at all for an abstention. */
 function streamingText(text: string): string {
   if (/^\s*\**\s*NOT[_ ]IN[_ ]BOOK/i.test(text)) return "";
@@ -206,6 +212,10 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
   const [error, setError] = useState("");
   const [open, setOpen] = useState<SourceMeta | null>(null);
   const [editing, setEditing] = useState(false);
+  const qkey = JSON.stringify([book.book_id, question.trim(), chapter, mode, section ?? ""]);
+  // "Regenerate" asks again for this exact question, skipping the browser's and the server's saved answer
+  const [regen, setRegen] = useState({ key: "", n: 0 });
+  const fresh = regen.key === qkey && regen.n > 0;
   const resetPending = useRef(false);
 
   useEffect(() => {
@@ -213,8 +223,8 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
     setText("");
     setError("");
     setRetrying(false);
-    const key = JSON.stringify([book.book_id, question.trim(), chapter, mode, section ?? ""]);
-    const saved = loadAnswer(key);
+    const key = qkey;
+    const saved = fresh ? null : loadAnswer(key);
     if (saved) {
       // already answered in this browser: show it, don't ask again
       setSources(saved.sources);
@@ -232,7 +242,7 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
     if (section) filters.sections = [section];
     else if (chapter) filters.chapters = [chapter];
     askStream(
-      { question, mode, filters, scope_label: section ? question : "" },
+      { question, mode, filters, scope_label: section ? question : "", fresh },
       (ev) => {
         if (ev.type === "sources") {
           got = ev.sources;
@@ -263,7 +273,7 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
       if ((e as Error).name !== "AbortError") setError((e as Error).message);
     });
     return () => ctl.abort();
-  }, [question, chapter, mode, section, book.book_id]);
+  }, [qkey, question, chapter, mode, section, book.book_id, fresh, regen.n]);
 
   const byLabel = new Map(sources.map((s) => [s.label!, s]));
   const body = codeSpanMath(splitCites(done?.answer_markdown || (!done ? streamingText(text) : "")));
@@ -303,7 +313,7 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
         {editing ? (
           <AskBox initial={question} chapter={chapter} autoFocus onCancel={() => setEditing(false)} />
         ) : (
-          <h1 className="answer-q">{question}</h1>
+          <h1 className={`answer-q ${question.length > 260 ? "long" : question.length > 110 ? "medium" : ""}`}>{plainMath(question)}</h1>
         )}
 
         {chapters.length > 0 && (
@@ -344,14 +354,21 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
             />
           </div>
         )}
-        {done?.answer_markdown && (
+        {done && !done.retrieval_only && (done.answer_markdown || done.not_in_book) && (
           <div className="answer-tools">
-            <button type="button" className="link" onClick={() => navigator.clipboard?.writeText(done.answer_markdown)}>
-              Copy answer
+            {done.answer_markdown && (
+              <button type="button" className="link" onClick={() => navigator.clipboard?.writeText(done.answer_markdown)}>
+                Copy answer
+              </button>
+            )}
+            <button type="button" className="link" onClick={() => setRegen((r) => ({ key: qkey, n: r.key === qkey ? r.n + 1 : 1 }))} title="Write a new answer to the same question">
+              Regenerate answer
             </button>
-            <a className="link" href={href("practice", { ch: chapters[0] })}>
-              Quiz me on this
-            </a>
+            {done.answer_markdown && (
+              <a className="link" href={href("practice", { ch: chapters[0] })}>
+                Quiz me on this
+              </a>
+            )}
           </div>
         )}
       </article>

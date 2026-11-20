@@ -54,6 +54,7 @@ class AskIn(BaseModel):
     mode: str = Field(default="explain", pattern="^(explain|compare|notes)$")
     filters: FiltersIn = Field(default_factory=FiltersIn)
     scope_label: str = Field(default="", max_length=200)
+    fresh: bool = False  # "Regenerate": skip the answer cache and write a new answer
 
 
 class QuizIn(BaseModel):
@@ -542,7 +543,7 @@ def ask(request: Request, body: AskIn):
         final = None
         try:
             for ev in s.ask_stream(body.question, body.mode, body.filters.to_filters(), api_key=key,
-                                   scope_label=body.scope_label):
+                                   scope_label=body.scope_label, fresh=body.fresh):
                 if ev.get("type") == "done":
                     final = ev
                 yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"

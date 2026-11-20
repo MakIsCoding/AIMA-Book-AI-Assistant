@@ -417,13 +417,15 @@ class StudyService:
         return "compare" if mode == "explain" and is_comparison(question) else mode
 
     def ask_stream(self, question: str, mode: str = "explain", filters: Filters | None = None,
-                   api_key: str | None = None, scope_label: str = "") -> Iterator[dict]:
+                   api_key: str | None = None, scope_label: str = "", fresh: bool = False) -> Iterator[dict]:
+        """fresh=True ("Regenerate") ignores the cached answer, writes a new one with a little more variety,
+        and the new answer replaces the cached one."""
         filters = filters or Filters()
         if mode not in MODE_INSTRUCTIONS:
             raise ValueError(f"unknown mode {mode}")
         mode = self.detect_mode(question, mode)
         key = self._cache_key("ask", question, mode, filters, scope_label)
-        cached = self.cache.get(key)
+        cached = None if fresh else self.cache.get(key)
         if cached:
             yield {"type": "sources", "sources": cached["sources"], "retrieval": cached.get("retrieval", {}), "mode": mode}
             yield {"type": "done", **cached["result"], "cached": True, "model": cached.get("model")}
@@ -446,7 +448,7 @@ class StudyService:
         chunks: list[str] = []
         model = None
         try:
-            for model, delta in llm.stream(system, prompt):
+            for model, delta in llm.stream(system, prompt, temperature=0.6 if fresh else 0.2):
                 if model == Gemini.RESET:
                     chunks.clear()
                     yield {"type": "reset"}
