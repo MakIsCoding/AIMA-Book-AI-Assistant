@@ -73,7 +73,10 @@ export function Markdown({ text, equations = {}, figures = {}, onCite, citeColor
         let md = s.value;
         if (sourceText) md = mathify(md);
         if (keyTerms?.length) md = highlightTerms(md, keyTerms);
-        md = md.replace(/\[S(\d+)\]/g, "[$1](#cite-S$1)");
+        // keep a run of citation badges (and the word before it) on one line: "possible ①②③", never "possible ① / ②③"
+        md = md
+          .replace(/ +(?=\[S\d+\])/g, " ")
+          .replace(/(?:\[S\d+\])+/g, (run) => `[cite](#cite-${[...run.matchAll(/S\d+/g)].map((m) => m[0]).join(".")})`);
         return (
           <ReactMarkdown
             key={i}
@@ -82,17 +85,22 @@ export function Markdown({ text, equations = {}, figures = {}, onCite, citeColor
             components={{
               a: ({ href, children }) => {
                 if (href?.startsWith("#cite-")) {
-                  const label = href.slice(6);
+                  // one group per run of citations, so the badges never wrap apart
                   return (
-                    <button
-                      type="button"
-                      className="cite"
-                      style={{ ["--c" as string]: citeColor?.(label) }}
-                      onClick={() => onCite?.(label)}
-                      aria-label={`Source ${citeNumber?.(label) ?? label.slice(1)}`}
-                    >
-                      {citeNumber?.(label) ?? label.slice(1)}
-                    </button>
+                    <span className="cite-group">
+                      {href.slice(6).split(".").map((label) => (
+                        <button
+                          key={label}
+                          type="button"
+                          className="cite"
+                          style={{ ["--c" as string]: citeColor?.(label) }}
+                          onClick={() => onCite?.(label)}
+                          aria-label={`Source ${citeNumber?.(label) ?? label.slice(1)}`}
+                        >
+                          {citeNumber?.(label) ?? label.slice(1)}
+                        </button>
+                      ))}
+                    </span>
                   );
                 }
                 return (

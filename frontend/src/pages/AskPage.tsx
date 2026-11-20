@@ -45,33 +45,74 @@ function streamingText(text: string): string {
   return text.replace(/\{\{[EF]\d+\}\}|\[[EF]\d+\]/g, "").replace(/\**NOT[_ ]IN[_ ]BOOK\**:?\**\s*/gi, "*Not covered in the passages found:* ");
 }
 
+/* ------------------------------------------------------------------ answer memory */
+// Finished answers are kept in this browser, so a refresh or "back" shows them instantly instead of asking again.
+const ANSWER_STORE = "bookrag.answers.v1";
+const ANSWER_LIMIT = 20;
+type SavedAnswer = { key: string; sources: SourceMeta[]; mode: string; done: AskDone };
+
+function loadAnswer(key: string): SavedAnswer | null {
+  try {
+    const all: SavedAnswer[] = JSON.parse(localStorage.getItem(ANSWER_STORE) || "[]");
+    return all.find((a) => a.key === key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAnswer(entry: SavedAnswer) {
+  try {
+    const all: SavedAnswer[] = JSON.parse(localStorage.getItem(ANSWER_STORE) || "[]");
+    const next = [entry, ...all.filter((a) => a.key !== entry.key)].slice(0, ANSWER_LIMIT);
+    localStorage.setItem(ANSWER_STORE, JSON.stringify(next));
+  } catch {
+    /* storage full or unavailable: answers are simply not remembered */
+  }
+}
+
 /* ------------------------------------------------------------------ ask box */
-export function AskBox({ initial = "", chapter = "", big }: { initial?: string; chapter?: string; big?: boolean }) {
+export function AskBox({ initial = "", chapter = "", big, compact, autoFocus, placeholder, onCancel }: {
+  initial?: string;
+  chapter?: string;
+  big?: boolean;
+  compact?: boolean;
+  autoFocus?: boolean;
+  placeholder?: string;
+  onCancel?: () => void;
+}) {
   const { book } = useBook();
   const [q, setQ] = useState(initial);
   const [ch, setCh] = useState(chapter);
+  const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => setQ(initial), [initial]);
   useEffect(() => setCh(chapter), [chapter]);
+  useEffect(() => {
+    if (autoFocus && ref.current) {
+      ref.current.focus();
+      ref.current.setSelectionRange(ref.current.value.length, ref.current.value.length);
+    }
+  }, [autoFocus]);
   const submit = () => q.trim() && go("ask", { q: q.trim(), ch });
   return (
     <form
-      className={`askbox ${big ? "big" : ""}`}
+      className={`askbox ${big ? "big" : ""} ${compact ? "compact" : ""}`}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
       }}
     >
       <textarea
+        ref={ref}
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             submit();
-          }
+          } else if (e.key === "Escape" && onCancel) onCancel();
         }}
-        rows={big ? 2 : 1}
-        placeholder="Ask a question about the book…"
+        rows={big ? 2 : compact ? 1 : 2}
+        placeholder={placeholder ?? "Ask a question about the book…"}
         aria-label="Your question"
       />
       <div className="askbox-row">
@@ -86,9 +127,16 @@ export function AskBox({ initial = "", chapter = "", big }: { initial?: string; 
             ))}
           </select>
         </label>
-        <button className="btn primary" type="submit" disabled={!q.trim()}>
-          Ask
-        </button>
+        <span className="askbox-actions">
+          {onCancel && (
+            <button className="btn ghost" type="button" onClick={onCancel}>
+              Cancel
+            </button>
+          )}
+          <button className="btn primary" type="submit" disabled={!q.trim()}>
+            Ask
+          </button>
+        </span>
       </div>
     </form>
   );
@@ -142,15 +190,28 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
   const [detected, setDetected] = useState(mode);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<SourceMeta | null>(null);
+  const [editing, setEditing] = useState(false);
   const resetPending = useRef(false);
 
   useEffect(() => {
-    const ctl = new AbortController();
-    setSources([]);
+    setEditing(false);
     setText("");
-    setDone(null);
     setError("");
     setRetrying(false);
+    const key = JSON.stringify([book.book_id, question.trim(), chapter, mode, section ?? ""]);
+    const saved = loadAnswer(key);
+    if (saved) {
+      // already answered in this browser: show it, don't ask again
+      setSources(saved.sources);
+      setDetected(saved.mode);
+      setDone(saved.done);
+      return;
+    }
+    setSources([]);
+    setDone(null);
+    const ctl = new AbortController();
+    let got: SourceMeta[] = [];
+    let gotMode = mode;
     const filters = emptyFilters();
     filters.books = [book.book_id];
     if (section) filters.sections = [section];
@@ -159,8 +220,12 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
       { question, mode, filters, scope_label: section ? question : "" },
       (ev) => {
         if (ev.type === "sources") {
+          got = ev.sources;
           setSources(ev.sources);
-          if (ev.mode) setDetected(ev.mode);
+          if (ev.mode) {
+            gotMode = ev.mode;
+            setDetected(ev.mode);
+          }
         } else if (ev.type === "reset") {
           // a model got busy mid-answer; keep showing the text until the next model starts
           resetPending.current = true;
@@ -174,6 +239,8 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
         } else if (ev.type === "done") {
           setRetrying(false);
           setDone(ev);
+          // remember real answers (and clean "not in the book" replies), not quota/no-key fallbacks
+          if ((ev.answer_markdown || ev.not_in_book) && !ev.retrieval_only) saveAnswer({ key, sources: got, mode: gotMode, done: ev });
         } else if (ev.type === "error") setError(ev.message);
       },
       ctl.signal,
@@ -206,13 +273,23 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
 
   return (
     <div className="answer-page">
-      <AskBox initial={mode === "explain" || mode === "compare" ? question : ""} chapter={chapter} />
       <article className="answer">
-        <div className="answer-kind">
-          {mode === "notes" ? "Study notes" : detected === "compare" ? "Comparison" : "Answer"}
-          {chapter && !section && <> · in Chapter {chapter}: {chapterInfo(chapter)?.title}</>}
+        <div className="answer-head">
+          <div className="answer-kind">
+            {mode === "notes" ? "Study notes" : detected === "compare" ? "Comparison" : "Answer"}
+            {chapter && !section && <> · in Chapter {chapter}: {chapterInfo(chapter)?.title}</>}
+          </div>
+          {!editing && (mode === "explain" || mode === "compare") && (
+            <button type="button" className="link edit-q" onClick={() => setEditing(true)}>
+              Edit question
+            </button>
+          )}
         </div>
-        <h1 className="answer-q">{question}</h1>
+        {editing ? (
+          <AskBox initial={question} chapter={chapter} autoFocus onCancel={() => setEditing(false)} />
+        ) : (
+          <h1 className="answer-q">{question}</h1>
+        )}
 
         {chapters.length > 0 && (
           <div className="from-line">
@@ -296,6 +373,12 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
               );
             })}
           </ol>
+        </section>
+      )}
+      {(done || error) && (
+        <section className="follow-up">
+          <h2>Ask another question</h2>
+          <AskBox compact chapter={chapter} placeholder="Ask a follow-up or a new question…" />
         </section>
       )}
       {open && <SourceDrawer source={open} onClose={() => setOpen(null)} />}
