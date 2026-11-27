@@ -29,6 +29,14 @@ SCHEMA = {
             kind TEXT, own_key BOOLEAN, model TEXT, ok BOOLEAN);
         CREATE INDEX IF NOT EXISTS usage_created ON usage(created DESC);
         CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, created DESC);
+        CREATE TABLE IF NOT EXISTS qa_log (
+            id BIGSERIAL PRIMARY KEY, created DOUBLE PRECISION NOT NULL, user_id TEXT, client TEXT,
+            kind TEXT, question TEXT, scope TEXT, outcome TEXT, answer TEXT, model TEXT,
+            cached BOOLEAN, regenerated BOOLEAN, top_score DOUBLE PRECISION, latency_ms INTEGER, details TEXT,
+            rating INTEGER, feedback TEXT, rated_at DOUBLE PRECISION);
+        CREATE INDEX IF NOT EXISTS qa_log_created ON qa_log(created DESC);
+        CREATE INDEX IF NOT EXISTS qa_log_outcome ON qa_log(outcome, created DESC);
+        CREATE INDEX IF NOT EXISTS qa_log_user ON qa_log(user_id);
     """,
     "sqlite": """
         CREATE TABLE IF NOT EXISTS users (
@@ -46,6 +54,14 @@ SCHEMA = {
             kind TEXT, own_key INTEGER, model TEXT, ok INTEGER);
         CREATE INDEX IF NOT EXISTS usage_created ON usage(created DESC);
         CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, created DESC);
+        CREATE TABLE IF NOT EXISTS qa_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, user_id TEXT, client TEXT,
+            kind TEXT, question TEXT, scope TEXT, outcome TEXT, answer TEXT, model TEXT,
+            cached INTEGER, regenerated INTEGER, top_score REAL, latency_ms INTEGER, details TEXT,
+            rating INTEGER, feedback TEXT, rated_at REAL);
+        CREATE INDEX IF NOT EXISTS qa_log_created ON qa_log(created DESC);
+        CREATE INDEX IF NOT EXISTS qa_log_outcome ON qa_log(outcome, created DESC);
+        CREATE INDEX IF NOT EXISTS qa_log_user ON qa_log(user_id);
     """,
 }
 
@@ -92,6 +108,16 @@ class Database:
             with self.lock:
                 self.conn.execute(sql, params)
                 self.conn.commit()
+
+    def insert(self, sql: str, params: tuple = ()) -> int:
+        """Run an INSERT and return the new row's id."""
+        if self.kind == "postgres":
+            with self.pool.connection() as conn:
+                return int(conn.execute(self._sql(sql) + " RETURNING id", params).fetchone()[0])
+        with self.lock:
+            cur = self.conn.execute(sql, params)
+            self.conn.commit()
+            return int(cur.lastrowid)
 
     def all(self, sql: str, params: tuple = ()) -> list[tuple]:
         if self.kind == "postgres":

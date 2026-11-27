@@ -132,6 +132,8 @@ export type AskDone = {
   model?: string | null;
   retrieval_only?: boolean;
   quota_exhausted?: boolean;
+  log_id?: number | null; // id of this answer in the server's log, used for 👍/👎
+  rating?: number; // the reader's own rating, remembered with the saved answer
 };
 
 export type AskEvent =
@@ -244,7 +246,26 @@ export type AdminUser = {
   own_key: boolean; questions: number; questions_7d: number; last_question: number | null;
 };
 
+export type AnswerOutcome = "answered" | "partial" | "not_in_book" | "no_key" | "quota" | "error";
+export type LoggedAnswer = {
+  id: number; created: number; signed_in: boolean; email: string | null; name: string | null; kind: string; question: string; scope: string; outcome: AnswerOutcome;
+  model: string | null; cached: boolean; regenerated: boolean; top_score: number | null; latency_ms: number | null;
+  rating: number | null; feedback: string | null;
+};
+export type LoggedSource = { label: string; chunk_id: string; section: string; title: string; chapter: string; pages: string[]; cited: boolean };
+export type LoggedAnswerFull = LoggedAnswer & {
+  answer: string; rated_at: number | null;
+  details: { strategy?: string; subqueries?: string[]; sources?: LoggedSource[]; message?: string; error?: string; prompt_version?: string };
+};
+export type AnswersPage = { total: number; counts: Record<string, number>; items: LoggedAnswer[] };
+
+/** 👍 (1) / 👎 (-1) / undo (0) on an answer, with an optional note. */
+export const rateAnswer = (id: number, rating: number, note = "") => send("POST", "/api/feedback", { id, rating, note }).then((r) => json(r));
+
 export const admin = {
+  answers: (filter = "all", q = "", offset = 0) =>
+    fetch(`/api/admin/answers?filter=${filter}&q=${encodeURIComponent(q)}&offset=${offset}&limit=50`).then((r) => json<AnswersPage>(r)),
+  answer: (id: number) => fetch(`/api/admin/answers/${id}`).then((r) => json<LoggedAnswerFull>(r)),
   overview: () => fetch("/api/admin/overview").then((r) => json<AdminOverview>(r)),
   users: (q = "") => fetch(`/api/admin/users?q=${encodeURIComponent(q)}`).then((r) => json<AdminUser[]>(r)),
   block: (id: string, blocked: boolean) => send("POST", `/api/admin/users/${encodeURIComponent(id)}/block`, { blocked }).then((r) => json(r)),

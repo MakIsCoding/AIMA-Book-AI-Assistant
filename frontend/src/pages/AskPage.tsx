@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { askStream, emptyFilters, pagesLabel, type AskDone, type SourceMeta } from "../api";
+import { askStream, emptyFilters, pagesLabel, rateAnswer, type AskDone, type SourceMeta } from "../api";
 import { ChapterBadge, useBook } from "../book";
 import { Markdown } from "../components/Markdown";
 import { SourceDrawer } from "../components/SourceDrawer";
@@ -369,6 +369,18 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
                 Quiz me on this
               </a>
             )}
+            {done.log_id != null && (
+              <Feedback
+                key={done.log_id}
+                logId={done.log_id}
+                rating={done.rating ?? 0}
+                onRated={(rating) => {
+                  const next = { ...done, rating };
+                  setDone(next);
+                  saveAnswer({ key: qkey, sources, mode: detected, done: next });
+                }}
+              />
+            )}
           </div>
         )}
       </article>
@@ -414,6 +426,69 @@ export function AnswerPage({ question, chapter, mode = "explain", section }: { q
       )}
       {open && <SourceDrawer source={open} onClose={() => setOpen(null)} />}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ feedback */
+const Thumb = ({ down }: { down?: boolean }) => (
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style={down ? { transform: "rotate(180deg)" } : undefined}>
+    <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+      d="M7 11v9H4.5A1.5 1.5 0 0 1 3 18.5v-6A1.5 1.5 0 0 1 4.5 11zm0 0 4-8a2.5 2.5 0 0 1 2.5 2.5V9h5.2a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.5 20H7" />
+  </svg>
+);
+
+/** "Helpful?" 👍/👎. A 👎 asks (optionally) what was wrong; the answer and this note are reviewed to improve the app. */
+function Feedback({ logId, rating, onRated }: { logId: number; rating: number; onRated: (r: number) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState("");
+  const [thanks, setThanks] = useState(false);
+  const [error, setError] = useState("");
+  const send = async (r: number, text = "") => {
+    setError("");
+    try {
+      await rateAnswer(logId, r, text);
+      onRated(r);
+      setAsking(r === -1 && !text);
+      setThanks(r !== 0 && (r === 1 || !!text));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <span className="feedback">
+      {thanks && !asking ? (
+        <span className="muted small">Thanks, this helps improve the answers.</span>
+      ) : (
+        <span className="muted small">Helpful?</span>
+      )}
+      <button type="button" className={`thumb ${rating === 1 ? "on" : ""}`} aria-pressed={rating === 1} aria-label="Helpful"
+        title="Helpful" onClick={() => send(rating === 1 ? 0 : 1)}>
+        <Thumb />
+      </button>
+      <button type="button" className={`thumb ${rating === -1 ? "on bad" : ""}`} aria-pressed={rating === -1} aria-label="Not helpful"
+        title="Not helpful" onClick={() => (rating === -1 ? send(0) : send(-1))}>
+        <Thumb down />
+      </button>
+      {asking && (
+        <form
+          className="feedback-note"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (note.trim()) void send(-1, note.trim());
+            else {
+              setAsking(false);
+              setThanks(true);
+            }
+          }}
+        >
+          <input autoFocus value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)}
+            placeholder="What was wrong or missing? (optional)" aria-label="What was wrong or missing?" />
+          <button type="submit" className="btn">Send</button>
+          <button type="button" className="link" onClick={() => { setAsking(false); setThanks(true); }}>Skip</button>
+        </form>
+      )}
+      {error && <span className="notice error small">{error}</span>}
+    </span>
   );
 }
 

@@ -199,6 +199,77 @@ def log_usage(request: Request, user, kind: str, own_key: bool, model, ok: bool)
         log.exception("usage logging failed")
 
 
+PARTIAL_RE = re.compile(r"doesn't appear to be covered|does not appear to be covered|Not covered in the passages found", re.I)
+
+
+def answer_outcome(done: dict | None, error: str = "") -> str:
+    if error or not done:
+        return "error"
+    if done.get("quota_exhausted"):
+        return "quota"
+    if done.get("retrieval_only"):
+        return "no_key"
+    if done.get("not_in_book"):
+        return "not_in_book"
+    return "partial" if PARTIAL_RE.search(done.get("answer_markdown") or "") else "answered"
+
+
+def log_answer(request: Request, user, body, own_key: bool, sources_ev: dict, done: dict | None, t0: float,
+               error: str = "") -> int | None:
+    """Keep the question, what was retrieved and the answer, so weak answers can be found and replayed later.
+    Never breaks answering: any failure here is logged and ignored."""
+    try:
+        from .service import PROMPT_VERSION
+
+        retrieval = sources_ev.get("retrieval") or {}
+        hits = retrieval.get("hits") or []
+        used = set((done or {}).get("used_sources") or [])
+        reranks = [h["rerank"] for h in hits if h.get("rerank") is not None]
+        details = {
+            "mode_requested": body.mode, "mode": sources_ev.get("mode", body.mode),
+            "filters": {"chapters": body.filters.chapters, "sections": body.filters.sections},
+            "strategy": retrieval.get("strategy"), "subqueries": retrieval.get("subqueries"),
+            "hits": [{k: h.get(k) for k in ("chunk_id", "score", "rerank", "pinned", "subquery")} for h in hits],
+            "sources": [{"label": x.get("label"), "chunk_id": x.get("chunk_id"),
+                         "section": (x.get("section") or {}).get("number", ""), "title": (x.get("section") or {}).get("title", ""),
+                         "chapter": (x.get("chapter") or {}).get("number", ""),
+                         "pages": [p.get("label") for p in x.get("pages") or []], "cited": x.get("label") in used}
+                        for x in sources_ev.get("sources") or []],
+            "used_sources": sorted(used), "dropped_citations": (done or {}).get("dropped_citations", []),
+            "equations": list(((done or {}).get("equations") or {}).keys()),
+            "figures": list(((done or {}).get("figures") or {}).keys()),
+            "message": (done or {}).get("message", ""), "error": error, "own_key": own_key,
+            "prompt_version": PROMPT_VERSION, "index": svc(request).fingerprint,
+        }
+        scope = ",".join(body.filters.chapters + body.filters.sections)
+        return request.app.state.accounts.log_answer({
+            "user_id": user.id if user else None, "client": client_id(request), "kind": body.mode,
+            "question": body.question.strip(), "scope": scope, "outcome": answer_outcome(done, error),
+            "answer": (done or {}).get("answer_markdown") or "", "model": (done or {}).get("model"),
+            "cached": (done or {}).get("cached"), "regenerated": body.fresh, "top_score": max(reranks) if reranks else None,
+            "latency_ms": int((time.perf_counter() - t0) * 1000), "details": details,
+        })
+    except Exception:
+        log.exception("answer logging failed")
+        return None
+
+
+class FeedbackIn(BaseModel):
+    id: int
+    rating: int = Field(ge=-1, le=1)  # 1 helpful, -1 not helpful, 0 undo
+    note: str = Field(default="", max_length=1000)
+
+
+@app.post("/api/feedback")
+def feedback(request: Request, body: FeedbackIn):
+    user = current_user(request)
+    ok = request.app.state.accounts.rate_answer(body.id, user.id if user else None, client_id(request),
+                                                body.rating, body.note.strip())
+    if not ok:
+        raise HTTPException(404, "That answer can't be rated.")
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- admin
 def require_admin(request: Request):
     user = current_user(request)
@@ -239,6 +310,50 @@ def admin_delete(request: Request, user_id: str):
         raise HTTPException(400, "Delete your own account from the account menu instead.")
     request.app.state.accounts.delete(user_id)
     return {"ok": True}
+
+
+@app.get("/api/admin/answers")
+def admin_answers(request: Request, filter: str = "all", q: str = "", limit: int = 50, offset: int = 0):
+    require_admin(request)
+    return request.app.state.accounts.answers(filter, q[:200], max(1, min(limit, 200)), max(0, offset))
+
+
+@app.get("/api/admin/answers/{log_id}")
+def admin_answer(request: Request, log_id: int):
+    require_admin(request)
+    a = request.app.state.accounts.answer(log_id)
+    if not a:
+        raise HTTPException(404, "Not found")
+    return a
+
+
+@app.get("/api/admin/answers.jsonl")
+def admin_answers_export(request: Request, filter: str = "all"):
+    """Everything logged, one JSON object per line: for analysis, re-evaluation and later fine-tuning."""
+    require_admin(request)
+    rows = request.app.state.accounts.export_answers(filter)
+    return StreamingResponse((json.dumps(r, ensure_ascii=False) + "\n" for r in rows), media_type="application/x-ndjson",
+                             headers={"Content-Disposition": f'attachment; filename="answers-{filter}.jsonl"'})
+
+
+@app.get("/api/admin/testcases.json")
+def admin_testcases(request: Request, filter: str = "down"):
+    """Logged questions in the format of eval/aima3_reasoning.json, to review and add to the test set."""
+    require_admin(request)
+    out = []
+    for r in request.app.state.accounts.export_answers(filter):
+        if r["outcome"] in ("error", "quota", "no_key"):
+            continue
+        cited = sorted({s["section"] for s in r["details"].get("sources", []) if s.get("cited") and s.get("section")})
+        out.append({
+            "id": f"live-{r['id']}", "type": "live", "review": True,
+            "expect": "abstain" if r["outcome"] == "not_in_book" else "partial" if r["outcome"] == "partial" else "answer",
+            "q": r["question"],
+            "parts": [{"about": "TODO: what a correct answer must cover", "gold": cited}] if cited else [],
+            "must": [], "note": r.get("feedback") or "", "rating": r.get("rating"), "outcome": r["outcome"],
+        })
+    return Response(json.dumps(out, indent=1, ensure_ascii=False), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="testcases-{filter}.json"'})
 
 
 @app.get("/api/admin/users.csv")
@@ -538,20 +653,26 @@ def ask(request: Request, body: AskIn):
         request.app.state.accounts.add_history(user.id, body.mode, body.question.strip(),
                                                ",".join(body.filters.chapters + body.filters.sections))
     s = svc(request)
+    t0 = time.perf_counter()
 
     def events():
         final = None
+        sources_ev: dict = {}
         try:
             for ev in s.ask_stream(body.question, body.mode, body.filters.to_filters(), api_key=key,
                                    scope_label=body.scope_label, fresh=body.fresh):
-                if ev.get("type") == "done":
+                if ev.get("type") == "sources":
+                    sources_ev = ev
+                elif ev.get("type") == "done":
                     final = ev
+                    ev = {**ev, "log_id": log_answer(request, user, body, bool(key), sources_ev, ev, t0)}
                 yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
             ok = bool(final) and not final.get("quota_exhausted")
             log_usage(request, user, body.mode, bool(key), final.get("model") if final else None, ok)
         except Exception as exc:  # surface a clean message to the UI, full detail to the log
             log.exception("ask failed")
             log_usage(request, user, body.mode, bool(key), None, False)
+            log_answer(request, user, body, bool(key), sources_ev, None, t0, error=type(exc).__name__)
             msg = "Your Gemini key was rejected." if key and "API key" in str(exc) else "Something went wrong while answering."
             yield f"data: {json.dumps({'type': 'error', 'message': msg})}\n\n"
 

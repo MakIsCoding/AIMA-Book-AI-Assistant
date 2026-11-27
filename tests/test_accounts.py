@@ -95,3 +95,28 @@ def test_block_usage_and_admin_stats(tmp_path):
         store.upsert({"id": "g:u", "email": "u@x.com", "name": "U", "picture": ""})
     store.set_blocked(u.id, False)
     assert store.get(u.id) is not None
+
+
+def test_answer_log_rating_filters_and_erasure(tmp_path):
+    store = AccountStore(tmp_path / "a.sqlite3", url="")
+    a = store.upsert({"id": "g:a", "email": "a@x.com", "name": "A", "picture": ""})
+    store.upsert({"id": "g:b", "email": "b@x.com", "name": "B", "picture": ""})
+    base = {"client": "1.2.3.4", "kind": "explain", "answer": "x", "details": {"hits": [{"chunk_id": "c1"}]}}
+    mine = store.log_answer({**base, "user_id": a.id, "question": "What is A*?", "outcome": "answered"})
+    anon = store.log_answer({**base, "user_id": None, "question": "Diffusion models?", "outcome": "not_in_book"})
+    # only the asker can rate: by account, or by device when not signed in
+    assert store.rate_answer(mine, "g:b", "9.9.9.9", -1) is False
+    assert store.rate_answer(mine, a.id, "anything", -1, "missed part 2") is True
+    assert store.rate_answer(anon, None, "5.5.5.5", 1) is False
+    assert store.rate_answer(anon, None, "1.2.3.4", 1) is True
+    page = store.answers("down")
+    assert page["total"] == 1 and page["items"][0]["question"] == "What is A*?"
+    assert page["counts"]["not_in_book"] == 1 and page["counts"]["up"] == 1 and page["counts"]["all"] == 2
+    full = store.answer(mine)
+    assert full["feedback"] == "missed part 2" and full["details"]["hits"][0]["chunk_id"] == "c1"
+    assert full["email"] == "a@x.com"  # admins see which account asked
+    assert store.answers("all", "a@x.com")["total"] == 1  # and can search by it
+    assert store.answer(anon)["email"] is None  # not signed in: no account
+    assert len(list(store.export_answers())) == 2
+    store.delete(a.id)  # deleting the account erases that person's logged answers
+    assert store.answer(mine) is None and store.answer(anon) is not None

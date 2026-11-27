@@ -151,7 +151,7 @@ class AccountStore:
         return user if include_blocked or not user.blocked else None
 
     def delete(self, user_id: str) -> None:
-        for table, col in (("history", "user_id"), ("settings", "user_id"), ("users", "id")):
+        for table, col in (("history", "user_id"), ("qa_log", "user_id"), ("settings", "user_id"), ("users", "id")):
             self.db.execute(f"DELETE FROM {table} WHERE {col}=?", (user_id,))
         self.db.execute("UPDATE usage SET user_id=NULL WHERE user_id=?", (user_id,))
 
@@ -198,10 +198,94 @@ class AccountStore:
         self.db.execute("DELETE FROM history WHERE user_id=?", (user_id,))
 
     # usage (feeds the admin page)
+    @staticmethod
+    def client_hash(client: str) -> str:
+        return hashlib.sha256(SECRET + client.encode()).hexdigest()[:16]  # raw IPs are never stored
+
     def log_usage(self, user_id: str | None, client: str, kind: str, own_key: bool, model: str | None, ok: bool) -> None:
-        client_hash = hashlib.sha256(SECRET + client.encode()).hexdigest()[:16]  # raw IPs are never stored
         self.db.execute("INSERT INTO usage(created, user_id, client, kind, own_key, model, ok) VALUES (?,?,?,?,?,?,?)",
-                        (time.time(), user_id, client_hash, kind, own_key, model, ok))
+                        (time.time(), user_id, self.client_hash(client), kind, own_key, model, ok))
+
+    # question & answer log: every answered question with what was retrieved, the answer and the reader's
+    # rating, kept to find and fix weak answers later. Admins see which account asked (to tell real users from
+    # abuse). Deleted with the user's account.
+    QA_FROM = "qa_log q LEFT JOIN users u ON u.id = q.user_id"
+    QA_COLS = ("q.id, q.created, q.user_id, q.kind, q.question, q.scope, q.outcome, q.answer, q.model, q.cached, "
+               "q.regenerated, q.top_score, q.latency_ms, q.details, q.rating, q.feedback, q.rated_at, u.email, u.name")
+    QA_FILTERS = {
+        "all": ("", ()),
+        "not_in_book": ("q.outcome=?", ("not_in_book",)),
+        "partial": ("q.outcome=?", ("partial",)),
+        "down": ("q.rating=?", (-1,)),
+        "up": ("q.rating=?", (1,)),
+        "regenerated": ("q.regenerated=?", (True,)),
+        "failed": ("q.outcome IN (?,?,?)", ("error", "quota", "no_key")),
+    }
+
+    def log_answer(self, e: dict) -> int:
+        return self.db.insert(
+            "INSERT INTO qa_log(created, user_id, client, kind, question, scope, outcome, answer, model, cached, "
+            "regenerated, top_score, latency_ms, details) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (time.time(), e.get("user_id"), self.client_hash(e.get("client", "")), e.get("kind", "explain"),
+             (e.get("question") or "")[:2000], (e.get("scope") or "")[:300], e.get("outcome", ""),
+             (e.get("answer") or "")[:30000], e.get("model"), bool(e.get("cached")), bool(e.get("regenerated")),
+             e.get("top_score"), e.get("latency_ms"), json.dumps(e.get("details") or {}, ensure_ascii=False)))
+
+    def rate_answer(self, log_id: int, user_id: str | None, client: str, rating: int, note: str = "") -> bool:
+        """Only the person who asked can rate an answer (by account, or by device when not signed in)."""
+        row = self.db.one("SELECT user_id, client FROM qa_log WHERE id=?", (log_id,))
+        if not row:
+            return False
+        asked_by, device = row
+        owner_ok = asked_by == user_id if asked_by else device == self.client_hash(client)
+        if not owner_ok:
+            return False
+        self.db.execute("UPDATE qa_log SET rating=?, feedback=?, rated_at=? WHERE id=?",
+                        (rating, note[:1000] or None, time.time(), log_id))
+        return True
+
+    def _qa_row(self, r: tuple, full: bool = False) -> dict:
+        d = {"id": r[0], "created": r[1], "signed_in": bool(r[2]), "email": r[17], "name": r[18], "kind": r[3],
+             "question": r[4], "scope": r[5], "outcome": r[6], "model": r[8], "cached": bool(r[9]),
+             "regenerated": bool(r[10]), "top_score": r[11], "latency_ms": r[12], "rating": r[14], "feedback": r[15]}
+        if full:
+            d.update(answer=r[7], details=json.loads(r[13] or "{}"), rated_at=r[16], user_id=r[2])
+        return d
+
+    def _qa_where(self, flt: str, q: str = "") -> tuple[str, tuple]:
+        where, params = self.QA_FILTERS.get(flt, self.QA_FILTERS["all"])
+        conds = [where] if where else []
+        if q:  # search the question, or who asked it
+            conds.append("(LOWER(q.question) LIKE ? OR LOWER(COALESCE(u.email, '')) LIKE ? OR LOWER(COALESCE(u.name, '')) LIKE ?)")
+            like = f"%{q.lower()}%"
+            params = (*params, like, like, like)
+        return ((" WHERE " + " AND ".join(conds)) if conds else ""), params
+
+    def answers(self, flt: str = "all", q: str = "", limit: int = 50, offset: int = 0) -> dict:
+        sql_where, params = self._qa_where(flt, q)
+        total = self._count(f"SELECT COUNT(*) FROM {self.QA_FROM}{sql_where}", *params)
+        rows = self.db.all(f"SELECT {self.QA_COLS} FROM {self.QA_FROM}{sql_where} ORDER BY q.created DESC LIMIT ? OFFSET ?",
+                           (*params, limit, offset))
+        counts = {k: self._count(f"SELECT COUNT(*) FROM {self.QA_FROM}" + (f" WHERE {w}" if w else ""), *p)
+                  for k, (w, p) in self.QA_FILTERS.items()}
+        return {"total": total, "counts": counts, "items": [self._qa_row(r) for r in rows]}
+
+    def answer(self, log_id: int) -> dict | None:
+        row = self.db.one(f"SELECT {self.QA_COLS} FROM {self.QA_FROM} WHERE q.id=?", (log_id,))
+        return self._qa_row(row, full=True) if row else None
+
+    def export_answers(self, flt: str = "all", batch: int = 500):
+        """Every logged answer (newest first), in batches so a large log doesn't load into memory at once."""
+        sql_where, params = self._qa_where(flt)
+        offset = 0
+        while True:
+            rows = self.db.all(f"SELECT {self.QA_COLS} FROM {self.QA_FROM}{sql_where} ORDER BY q.created DESC LIMIT ? OFFSET ?",
+                               (*params, batch, offset))
+            if not rows:
+                return
+            for r in rows:
+                yield self._qa_row(r, full=True)
+            offset += batch
 
     # admin
     def _count(self, sql: str, *params) -> int:

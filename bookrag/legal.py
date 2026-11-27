@@ -38,9 +38,19 @@ def privacy_html() -> str:
       stored; only an irreversible hash is kept to apply fair-use limits.</li>
 </ul>
 <p>We never see or store your Google password.</p>
+<h2>Questions and answers, to improve the answers</h2>
+<p>Every question asked here is kept together with the answer it received, which passages of the book were used, how
+long it took, and your rating and comment if you give one (the 👍 / 👎 under each answer). We use this only to find
+answers that were wrong, incomplete or unhelpful, and to improve how the service searches the book and writes
+answers. It is linked to your account: the site owner can see which account (name and email) asked each question,
+to keep the service for genuine users and stop abuse. If you are not signed in, it is stored without any account.
+Please don't type personal information into questions.</p>
+<p>These records are kept for as long as they help improve the service. Deleting your account deletes them;
+clearing your history removes it from your view but not from these records.</p>
 <h2>How it is used</h2>
-<p>Only to run the service: signing you in, answering your questions, showing your history, preventing abuse and
-understanding overall usage. We do not sell or share your data, and we do not use it for advertising.</p>
+<p>Only to run and improve the service: signing you in, answering your questions, showing your history, improving
+answer quality, preventing abuse and understanding overall usage. We do not sell or share your data, and we do not
+use it for advertising.</p>
 <h2>Services involved</h2>
 <ul>
   <li><strong>Google</strong>: sign-in, and the Gemini API, which receives your question together with passages from the book to
@@ -51,7 +61,8 @@ understanding overall usage. We do not sell or share your data, and we do not us
 <h2>Your choices</h2>
 <ul>
   <li>Clear your history or delete your account at any time from the account menu ("Your questions").
-      Deleting the account removes your settings, saved key and history.</li>
+      Deleting the account removes your settings, saved key, history and the questions and answers kept with it.</li>
+  <li>To ask for any of your data to be removed or corrected, contact us at the address below.</li>
   <li>Remove a saved Gemini key at any time in Settings.</li>
 </ul>
 <h2>Contact</h2>

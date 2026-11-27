@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../account";
-import { admin, type AdminOverview, type AdminUser } from "../api";
+import { admin, type AdminOverview, type AdminUser, type AnswersPage, type LoggedAnswer, type LoggedAnswerFull } from "../api";
+import { Markdown } from "../components/Markdown";
 
 const fmtDate = (t?: number | null) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
 const ago = (t?: number | null) => {
@@ -90,6 +91,8 @@ export function AdminPage() {
         </>
       )}
 
+      <AnswersPanel />
+
       <section className="panel">
         <div className="toolbar">
           <h2 className="grow">Users</h2>
@@ -157,6 +160,138 @@ export function AdminPage() {
           {users?.length === 0 && <p className="muted">No users yet.</p>}
         </div>
       </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ questions & answers */
+const FILTERS: { id: string; label: string; hint: string }[] = [
+  { id: "all", label: "All", hint: "Every answered question" },
+  { id: "down", label: "Not helpful", hint: "Readers pressed 👎" },
+  { id: "not_in_book", label: "Not covered", hint: "Answered as not in the book: a gap or a retrieval miss" },
+  { id: "partial", label: "Partly covered", hint: "Some part said to be not covered" },
+  { id: "regenerated", label: "Regenerated", hint: "Readers asked for a new answer" },
+  { id: "up", label: "Helpful", hint: "Readers pressed 👍" },
+  { id: "failed", label: "Failed", hint: "Errors, quota or no key" },
+];
+const OUTCOME: Record<string, { label: string; cls: string }> = {
+  answered: { label: "answered", cls: "ok" },
+  partial: { label: "partly covered", cls: "warn" },
+  not_in_book: { label: "not covered", cls: "warn" },
+  no_key: { label: "no AI key", cls: "" },
+  quota: { label: "quota", cls: "bad" },
+  error: { label: "error", cls: "bad" },
+};
+
+function AnswersPanel() {
+  const [filter, setFilter] = useState("all");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState<AnswersPage | null>(null);
+  const [more, setMore] = useState<LoggedAnswer[]>([]);
+  const [open, setOpen] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      admin.answers(filter, q).then((p) => { setPage(p); setMore([]); }).catch((e) => setError(e.message));
+    }, 200);
+    return () => clearTimeout(t);
+  }, [filter, q]);
+
+  const items = [...(page?.items ?? []), ...more];
+  const loadMore = () => admin.answers(filter, q, items.length).then((p) => setMore((m) => [...m, ...p.items])).catch((e) => setError(e.message));
+
+  return (
+    <section className="panel">
+      <div className="toolbar">
+        <h2 className="grow">Questions &amp; answers</h2>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search questions or emails" />
+        <a className="btn" href={`/api/admin/answers.jsonl?filter=${filter}`} title="Everything shown by this filter, with sources and ratings (one JSON per line)">
+          Export data
+        </a>
+        <a className="btn" href={`/api/admin/testcases.json?filter=${filter}`} title="These questions in the test-set format (eval/aima3_reasoning.json), to review and add">
+          Export as test cases
+        </a>
+      </div>
+      <p className="muted small">
+        Every question is kept with who asked it, what the search found and the answer, so weak answers can be found and
+        fixed.
+      </p>
+      <div className="chips" role="tablist" aria-label="Filter answers">
+        {FILTERS.map((f) => (
+          <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={`chip ${filter === f.id ? "on" : ""}`}
+            title={f.hint} onClick={() => setFilter(f.id)}>
+            {f.label} <span className="chip-n">{page?.counts[f.id] ?? 0}</span>
+          </button>
+        ))}
+      </div>
+      {error && <div className="notice error">{error}</div>}
+      <ul className="qa-list">
+        {items.map((a) => (
+          <li key={a.id} className={open === a.id ? "open" : ""}>
+            <button type="button" className="qa-row" onClick={() => setOpen(open === a.id ? null : a.id)} aria-expanded={open === a.id}>
+              <span className="qa-q">{a.question || "(study notes)"}</span>
+              <span className="qa-meta">
+                <span className={`tag ${OUTCOME[a.outcome]?.cls ?? ""}`}>{OUTCOME[a.outcome]?.label ?? a.outcome}</span>
+                {a.rating === 1 && <span className="tag ok" title="Reader found it helpful">👍</span>}
+                {a.rating === -1 && <span className="tag bad" title={a.feedback || "Reader found it unhelpful"}>👎</span>}
+                {a.regenerated && <span className="tag">regenerated</span>}
+                {a.scope && <span className="tag">in {a.scope}</span>}
+                <span className={`qa-who ${a.email ? "" : "muted"}`}>{a.email ?? "not signed in"}</span>
+                <span className="muted small">{ago(a.created)} · {a.model ?? "—"}{a.latency_ms ? ` · ${(a.latency_ms / 1000).toFixed(1)} s` : ""}</span>
+              </span>
+            </button>
+            {open === a.id && <AnswerDetail id={a.id} />}
+          </li>
+        ))}
+      </ul>
+      {page && items.length === 0 && <p className="muted">Nothing here yet.</p>}
+      {page && items.length < page.total && (
+        <button type="button" className="btn" onClick={loadMore}>
+          Show more ({page.total - items.length} left)
+        </button>
+      )}
+    </section>
+  );
+}
+
+function AnswerDetail({ id }: { id: number }) {
+  const [a, setA] = useState<LoggedAnswerFull | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    admin.answer(id).then(setA).catch((e) => setError(e.message));
+  }, [id]);
+  if (error) return <div className="notice error">{error}</div>;
+  if (!a) return <div className="qa-detail muted small">Loading…</div>;
+  const d = a.details;
+  return (
+    <div className="qa-detail">
+      <dl className="qa-facts">
+        <div><dt>Asked</dt><dd>{new Date(a.created * 1000).toLocaleString()}</dd></div>
+        <div><dt>Asked by</dt><dd>{a.email ? <>{a.name ? `${a.name} · ` : ""}<a href={`mailto:${a.email}`}>{a.email}</a></> : a.signed_in ? "deleted account" : "not signed in"}</dd></div>
+        <div><dt>Search</dt><dd>{d.strategy ?? "—"}{a.top_score != null ? `, best match ${(a.top_score * 100).toFixed(0)}%` : ""}</dd></div>
+        <div><dt>Prompt</dt><dd>v{d.prompt_version ?? "?"}{a.cached ? " · served from cache" : ""}</dd></div>
+      </dl>
+      {a.feedback && <div className="notice"><strong>Reader's note:</strong> {a.feedback}</div>}
+      {d.subqueries && d.subqueries.length > 1 && (
+        <>
+          <h3>Split into</h3>
+          <ol className="qa-subs">{d.subqueries.map((s, i) => <li key={i}>{s}</li>)}</ol>
+        </>
+      )}
+      <h3>Answer</h3>
+      {a.answer ? <div className="qa-answer"><Markdown text={a.answer} /></div> : <p className="muted">{d.message || d.error || "No answer text."}</p>}
+      <h3>Passages given to the AI ({d.sources?.length ?? 0})</h3>
+      <ul className="qa-sources">
+        {d.sources?.map((s) => (
+          <li key={s.label} className={s.cited ? "cited" : ""}>
+            <span className="qa-label">{s.label}</span>
+            <span>{s.section ? `${s.section} ` : ""}{s.title || `Chapter ${s.chapter}`}</span>
+            <span className="muted small">p. {s.pages.join(", ")}</span>
+            {s.cited && <span className="tag ok">cited</span>}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

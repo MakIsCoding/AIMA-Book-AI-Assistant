@@ -171,7 +171,15 @@ select { max-width: 100%; }
 .from-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 1.4rem; }
 .answer-body { transition: opacity 0.2s; }
 .answer-body.stale { opacity: 0.45; }
-.answer-tools { display: flex; gap: 1.2rem; margin-top: 1.4rem; padding-top: 0.9rem; border-top: 1px solid var(--line); font-size: 0.9rem; }
+.answer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; margin-top: 1.4rem; padding-top: 0.9rem; border-top: 1px solid var(--line); font-size: 0.9rem; }
+.feedback { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-left: auto; }
+.thumb { display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+.thumb:hover { color: var(--ink); border-color: var(--muted); }
+.thumb.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.thumb.on.bad { color: var(--bad); border-color: var(--bad); background: var(--bad-bg); }
+.feedback-note { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; width: 100%; margin-top: 0.4rem; }
+.feedback-note input { flex: 1; min-width: 12rem; padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
+.feedback-note input:focus { outline: none; border-color: var(--accent); }
 .sources { margin-top: 3rem; }
 .sources h2 { font-size: 1rem; margin: 0 0 0.8rem; }
 .source-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
@@ -415,6 +423,35 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; padding: 0; accent-col
 .users-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .users-table .actions { white-space: nowrap; display: flex; gap: 0.8rem; align-items: center; justify-content: flex-end; }
 .users-table tr.is-blocked td { opacity: 0.6; }
+/* questions & answers log */
+.tag.bad { background: var(--bad-bg); color: var(--bad); }
+.admin .panel + .panel { margin-top: 1rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0 0.9rem; }
+.chip { display: inline-flex; align-items: center; gap: 0.4rem; border: 1px solid var(--line); background: transparent; color: var(--ink-2); border-radius: 999px; padding: 0.3rem 0.75rem; font-size: 0.85rem; cursor: pointer; }
+.chip:hover { border-color: var(--muted); }
+.chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.chip-n { font-size: 0.75rem; color: var(--muted); }
+.chip.on .chip-n { color: inherit; }
+.qa-list { list-style: none; margin: 0 0 1rem; padding: 0; border-top: 1px solid var(--line); }
+.qa-list > li { border-bottom: 1px solid var(--line); }
+.qa-row { display: grid; gap: 0.35rem; width: 100%; padding: 0.75rem 0.25rem; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.qa-row:hover .qa-q { color: var(--accent); }
+.qa-q { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.qa-list > li.open .qa-q { -webkit-line-clamp: unset; }
+.qa-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.qa-meta .tag { margin-left: 0; }
+.qa-who { font-size: 0.82rem; font-weight: 600; color: var(--ink-2); }
+.qa-detail { padding: 0.2rem 0.25rem 1.2rem; }
+.qa-detail h3 { font: 600 0.85rem var(--sans); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 1.2rem 0 0.5rem; }
+.qa-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.6rem; margin: 0.2rem 0 0.8rem; }
+.qa-facts dt { font-size: 0.75rem; color: var(--muted); }
+.qa-facts dd { margin: 0.1rem 0 0; font-size: 0.88rem; }
+.qa-answer { border: 1px solid var(--line); border-radius: var(--r); padding: 0.4rem 1rem; background: var(--bg); max-height: 420px; overflow: auto; }
+.qa-subs { margin: 0; padding-left: 1.2rem; font-size: 0.9rem; }
+.qa-sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; font-size: 0.88rem; }
+.qa-sources li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; color: var(--ink-2); }
+.qa-sources li.cited { color: var(--ink); font-weight: 500; }
+.qa-label { font: 600 0.75rem var(--mono); color: var(--muted); min-width: 2.2rem; }
 .u-name { font-weight: 600; }
 @media (max-width: 780px) { .admin-row { grid-template-columns: 1fr; } }
 
