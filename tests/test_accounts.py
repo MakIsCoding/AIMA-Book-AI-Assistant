@@ -120,3 +120,27 @@ def test_answer_log_rating_filters_and_erasure(tmp_path):
     assert len(list(store.export_answers())) == 2
     store.delete(a.id)  # deleting the account erases that person's logged answers
     assert store.answer(mine) is None and store.answer(anon) is not None
+
+
+def test_visits_are_tracked_without_a_write_per_request(tmp_path):
+    store = AccountStore(tmp_path / "a.sqlite3", url="")
+    a = store.upsert({"id": "g:a", "email": "a@x.com", "name": "A", "picture": ""})
+    store.db.execute("UPDATE users SET last_seen=?, last_login=? WHERE id=?", (1000.0, 1000.0, a.id))  # signed in long ago
+    store.touch(a.id)  # comes back later, still signed in
+    seen = store.users()[0]["last_seen"]
+    assert seen > 1000.0 and store.users()[0]["last_login"] == 1000.0
+    store.touch(a.id)  # a second visit within 5 minutes doesn't write again
+    assert store.users()[0]["last_seen"] == seen
+    assert store.overview()["active_7d"] == 1  # counts as active although the sign-in was long ago
+
+
+def test_old_sqlite_databases_gain_the_last_seen_column(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    con = sqlite3.connect(str(path))
+    con.execute("CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT, picture TEXT, created REAL, last_login REAL)")
+    con.execute("INSERT INTO users VALUES ('g:o', 'o@x.com', 'O', '', 1, 1)")
+    con.commit()
+    con.close()
+    store = AccountStore(path, url="")
+    store.touch("g:o")
+    assert store.users()[0]["last_seen"] > 1

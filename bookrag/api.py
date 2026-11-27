@@ -364,14 +364,15 @@ def admin_users_csv(request: Request):
 
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["email", "name", "joined_utc", "last_sign_in_utc", "questions", "questions_7d", "own_key", "blocked"])
+    w.writerow(["email", "name", "joined_utc", "last_visit_utc", "last_question_utc", "last_sign_in_utc", "questions",
+                "questions_7d", "own_key", "blocked"])
 
     def fmt(t):
         return time.strftime("%Y-%m-%d %H:%M", time.gmtime(t)) if t else ""
 
     for u in request.app.state.accounts.users(limit=100000):
-        w.writerow([u["email"], u["name"], fmt(u["created"]), fmt(u["last_login"]), u["questions"],
-                    u["questions_7d"], u["own_key"], u["blocked"]])
+        w.writerow([u["email"], u["name"], fmt(u["created"]), fmt(u["last_seen"]), fmt(u["last_question"]),
+                    fmt(u["last_login"]), u["questions"], u["questions_7d"], u["own_key"], u["blocked"]])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="users.csv"'})
 
@@ -406,7 +407,13 @@ def sign_out():
 @app.get("/api/me")
 def me(request: Request):
     user = current_user(request)
-    return me_payload(request, user) if user else {"user": None}
+    if not user:
+        return {"user": None}
+    try:
+        request.app.state.accounts.touch(user.id)  # the app calls this on every visit
+    except Exception:
+        log.exception("visit tracking failed")
+    return me_payload(request, user)
 
 
 @app.put("/api/me/settings")

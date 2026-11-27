@@ -133,10 +133,10 @@ class AccountStore:
             raise BlockedUser("This account has been blocked by the site owner.")
         now = time.time()
         self.db.execute(
-            "INSERT INTO users(id, email, name, picture, created, last_login) VALUES (?,?,?,?,?,?) "
+            "INSERT INTO users(id, email, name, picture, created, last_login, last_seen) VALUES (?,?,?,?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET email=excluded.email, name=excluded.name, "
-            "picture=excluded.picture, last_login=excluded.last_login",
-            (info["id"], info["email"], info["name"], info["picture"], now, now),
+            "picture=excluded.picture, last_login=excluded.last_login, last_seen=excluded.last_seen",
+            (info["id"], info["email"], info["name"], info["picture"], now, now, now),
         )
         self.db.execute("INSERT INTO settings(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (info["id"],))
         return User(info["id"], info["email"], info["name"], info["picture"])
@@ -154,6 +154,13 @@ class AccountStore:
         for table, col in (("history", "user_id"), ("qa_log", "user_id"), ("settings", "user_id"), ("users", "id")):
             self.db.execute(f"DELETE FROM {table} WHERE {col}=?", (user_id,))
         self.db.execute("UPDATE usage SET user_id=NULL WHERE user_id=?", (user_id,))
+
+    def touch(self, user_id: str, every: float = 300) -> None:
+        """Record that a signed-in user visited. Sessions last weeks, so sign-in time alone says little
+        about who is still using the site. Writes at most once per `every` seconds per user."""
+        now = time.time()
+        self.db.execute("UPDATE users SET last_seen=? WHERE id=? AND (last_seen IS NULL OR last_seen < ?)",
+                        (now, user_id, now - every))
 
     def set_blocked(self, user_id: str, blocked: bool) -> None:
         self.db.execute("UPDATE users SET blocked=? WHERE id=?", (blocked, user_id))
@@ -303,7 +310,7 @@ class AccountStore:
             "backend": self.backend,
             "users": self._count("SELECT COUNT(*) FROM users"),
             "blocked": self._count("SELECT COUNT(*) FROM users WHERE blocked=?", True),
-            "active_7d": self._count("SELECT COUNT(*) FROM users WHERE last_login >= ?", week),
+            "active_7d": self._count("SELECT COUNT(*) FROM users WHERE COALESCE(last_seen, last_login) >= ?", week),
             "new_7d": self._count("SELECT COUNT(*) FROM users WHERE created >= ?", week),
             "questions_24h": self._count("SELECT COUNT(*) FROM usage WHERE created >= ?", day),
             "questions_7d": self._count("SELECT COUNT(*) FROM usage WHERE created >= ?", week),
@@ -319,13 +326,15 @@ class AccountStore:
         like = f"%{q.lower()}%"
         rows = self.db.all(
             "SELECT u.id, u.email, u.name, u.created, u.last_login, u.blocked, s.key_hint, "
+            "COALESCE(u.last_seen, u.last_login), "
             "(SELECT COUNT(*) FROM usage x WHERE x.user_id = u.id), "
             "(SELECT COUNT(*) FROM usage x WHERE x.user_id = u.id AND x.created >= ?), "
             "(SELECT MAX(x.created) FROM usage x WHERE x.user_id = u.id) "
             "FROM users u LEFT JOIN settings s ON s.user_id = u.id "
             "WHERE LOWER(u.email) LIKE ? OR LOWER(COALESCE(u.name, '')) LIKE ? "
-            "ORDER BY u.last_login DESC LIMIT ?",
+            "ORDER BY COALESCE(u.last_seen, u.last_login) DESC LIMIT ?",
             (time.time() - 7 * 86400, like, like, limit))
         return [{"id": r[0], "email": r[1], "name": r[2], "created": r[3], "last_login": r[4], "blocked": bool(r[5]),
-                 "own_key": bool(r[6]), "questions": int(r[7]), "questions_7d": int(r[8]), "last_question": r[9]}
+                 "own_key": bool(r[6]), "last_seen": r[7], "questions": int(r[8]), "questions_7d": int(r[9]),
+                 "last_question": r[10]}
                 for r in rows]

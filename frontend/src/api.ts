@@ -243,7 +243,7 @@ export type AdminOverview = {
 };
 export type AdminUser = {
   id: string; email: string; name: string; created: number; last_login: number; blocked: boolean;
-  own_key: boolean; questions: number; questions_7d: number; last_question: number | null;
+  own_key: boolean; questions: number; questions_7d: number; last_question: number | null; last_seen: number | null;
 };
 
 export type AnswerOutcome = "answered" | "partial" | "not_in_book" | "no_key" | "quota" | "error";
@@ -263,8 +263,8 @@ export type AnswersPage = { total: number; counts: Record<string, number>; items
 export const rateAnswer = (id: number, rating: number, note = "") => send("POST", "/api/feedback", { id, rating, note }).then((r) => json(r));
 
 export const admin = {
-  answers: (filter = "all", q = "", offset = 0) =>
-    fetch(`/api/admin/answers?filter=${filter}&q=${encodeURIComponent(q)}&offset=${offset}&limit=50`).then((r) => json<AnswersPage>(r)),
+  answers: (filter = "all", q = "", offset = 0, limit = 50) =>
+    fetch(`/api/admin/answers?filter=${filter}&q=${encodeURIComponent(q)}&offset=${offset}&limit=${limit}`).then((r) => json<AnswersPage>(r)),
   answer: (id: number) => fetch(`/api/admin/answers/${id}`).then((r) => json<LoggedAnswerFull>(r)),
   overview: () => fetch("/api/admin/overview").then((r) => json<AdminOverview>(r)),
   users: (q = "") => fetch(`/api/admin/users?q=${encodeURIComponent(q)}`).then((r) => json<AdminUser[]>(r)),

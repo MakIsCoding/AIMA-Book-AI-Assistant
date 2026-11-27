@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../account";
-import { admin, type AdminOverview, type AdminUser, type AnswersPage, type LoggedAnswer, type LoggedAnswerFull } from "../api";
+import { admin, type AdminOverview, type AdminUser, type AnswersPage, type LoggedAnswerFull } from "../api";
 import { Markdown } from "../components/Markdown";
 
 const fmtDate = (t?: number | null) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
@@ -11,42 +11,140 @@ const ago = (t?: number | null) => {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 };
+const AUTO_REFRESH_MS = 60_000;
+
+/** Debounced effect that skips the very first run (the initial load already fetched that data). */
+function useLaterEffect(fn: () => void, deps: unknown[], delay = 250) {
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const t = setTimeout(fn, delay);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
 
 export function AdminPage() {
   const { me } = useAuth();
   const [ov, setOv] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUser[] | null>(null);
-  const [q, setQ] = useState("");
+  const [answers, setAnswers] = useState<AnswersPage | null>(null);
+  const [q, setQ] = useState(""); // users search
+  const [aFilter, setAFilter] = useState("all");
+  const [aQ, setAQ] = useState(""); // questions search
+  const [loadingAnswers, setLoadingAnswers] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [updated, setUpdated] = useState<number | null>(null);
+  const [, setClock] = useState(0); // re-renders "updated … ago"
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    admin.overview().then(setOv).catch((e) => setError(e.message));
-  }, []);
-  useEffect(load, [load]);
-  useEffect(() => {
-    const t = setTimeout(() => admin.users(q).then(setUsers).catch((e) => setError(e.message)), 200);
-    return () => clearTimeout(t);
-  }, [q]);
+  // the latest view settings, so a background refresh keeps the search, filter and how many rows are shown
+  const view = useRef({ q, aFilter, aQ, shown: 50 });
+  view.current = { ...view.current, q, aFilter, aQ };
+  const inFlight = useRef(false);
 
-  if (!me?.is_admin) return <div className="page narrow"><p className="muted">This page is only for the site's admins.</p></div>;
+  /** Everything at once: the page appears complete, and later refreshes swap data in place. */
+  const refresh = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    const v = view.current;
+    try {
+      const [o, u, a] = await Promise.all([
+        admin.overview(),
+        admin.users(v.q),
+        admin.answers(v.aFilter, v.aQ, 0, Math.min(200, Math.max(50, v.shown))),
+      ]);
+      setOv(o);
+      setUsers(u);
+      setAnswers(a);
+      setUpdated(Date.now());
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  const isAdmin = !!me?.is_admin;
+  useEffect(() => {
+    if (!isAdmin) return;
+    void refresh();
+    // refresh quietly every minute while the tab is visible, and right away when coming back to it
+    const auto = setInterval(() => document.visibilityState === "visible" && void refresh(), AUTO_REFRESH_MS);
+    const clock = setInterval(() => setClock((n) => n + 1), 15_000);
+    const onVisible = () => document.visibilityState === "visible" && void refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(auto);
+      clearInterval(clock);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [isAdmin, refresh]);
+
+  // searches and filters fetch only their own section; old rows stay visible (dimmed) until new ones arrive
+  useLaterEffect(() => {
+    admin.users(q).then(setUsers).catch((e) => setError(e.message));
+  }, [q]);
+  useLaterEffect(() => {
+    setLoadingAnswers(true);
+    view.current.shown = 50;
+    admin
+      .answers(aFilter, aQ)
+      .then(setAnswers)
+      .catch((e) => setError(e.message))
+      .finally(() => setLoadingAnswers(false));
+  }, [aFilter, aQ]);
+
+  if (!isAdmin) return <div className="page narrow"><p className="muted">This page is only for the site's admins.</p></div>;
 
   const act = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
-      setUsers(await admin.users(q));
-      load();
+      await refresh();
     } catch (e) {
       setError((e as Error).message);
     }
   };
+  const loadMore = async () => {
+    if (!answers) return;
+    try {
+      const p = await admin.answers(aFilter, aQ, answers.items.length);
+      const next = { ...p, items: [...answers.items, ...p.items] };
+      view.current.shown = next.items.length;
+      setAnswers(next);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const ready = ov && users && answers;
   const max = Math.max(1, ...(ov?.by_day.map((d) => d.n) ?? [1]));
 
   return (
     <div className="page admin">
-      <h1 className="page-title">Admin</h1>
+      <div className="admin-head">
+        <h1 className="page-title">Admin</h1>
+        <span className="admin-sync muted small" aria-live="polite">
+          {busy ? "Updating…" : updated ? `Updated ${Math.round((Date.now() - updated) / 1000) < 20 ? "just now" : ago(updated / 1000)}` : ""}
+        </span>
+        <button type="button" className="btn" onClick={() => void refresh()} disabled={busy} title="Get the latest numbers without reloading the page">
+          <svg className={busy ? "spin" : ""} viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+          </svg>
+          Refresh
+        </button>
+      </div>
       {error && <div className="notice error">{error}</div>}
-      {ov && (
+      {!ready ? (
+        <AdminSkeleton />
+      ) : (
         <>
           <div className="kpis">
             <Kpi label="Users" value={ov.users} sub={`${ov.new_7d} new this week`} />
@@ -88,78 +186,102 @@ export function AdminPage() {
               <p className="muted small">User data is stored in {ov.backend === "postgres" ? "Postgres (Neon)" : "the local SQLite file"}.</p>
             </section>
           </div>
+
+          <AnswersPanel page={answers} filter={aFilter} q={aQ} loading={loadingAnswers} onFilter={setAFilter} onQ={setAQ} onMore={loadMore} />
+
+          <section className="panel">
+            <div className="toolbar">
+              <h2 className="grow">Users</h2>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email or name" />
+              <a className="btn" href="/api/admin/users.csv">
+                Export CSV
+              </a>
+            </div>
+            <div className="table-wrap">
+              <table className="users-table">
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Joined</th>
+                    <th>Last visit</th>
+                    <th>Last question</th>
+                    <th className="num">Questions (7 d / all)</th>
+                    <th>Key</th>
+                    <th>Status</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.id} className={u.blocked ? "is-blocked" : ""}>
+                      <td>
+                        <div className="u-name">{u.name || "—"}</div>
+                        <div className="muted small">{u.email}</div>
+                      </td>
+                      <td>{fmtDate(u.created)}</td>
+                      <td title={u.last_seen ? new Date(u.last_seen * 1000).toLocaleString() : ""}>
+                        {ago(u.last_seen)}
+                        <div className="muted small">signed in {ago(u.last_login)}</div>
+                      </td>
+                      <td title={u.last_question ? new Date(u.last_question * 1000).toLocaleString() : ""}>{u.last_question ? ago(u.last_question) : "—"}</td>
+                      <td className="num">
+                        {u.questions_7d} / {u.questions}
+                      </td>
+                      <td>{u.own_key ? <span className="tag ok" title="Saved their own Gemini key">own key</span> : <span className="tag" title="Uses your shared key">shared</span>}</td>
+                      <td>{u.blocked ? <span className="tag warn">blocked</span> : <span className="tag ok">active</span>}</td>
+                      <td>
+                        <div className="actions">
+                          {u.email === me.user.email ? (
+                            <span className="muted small">you</span>
+                          ) : confirmDelete === u.id ? (
+                            <>
+                              <button type="button" className="btn danger" onClick={() => act(() => admin.remove(u.id)).then(() => setConfirmDelete(null))}>
+                                Delete
+                              </button>
+                              <button type="button" className="link" onClick={() => setConfirmDelete(null)}>
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" className="link" onClick={() => act(() => admin.block(u.id, !u.blocked))}>
+                                {u.blocked ? "Unblock" : "Block"}
+                              </button>
+                              <button type="button" className="link danger" onClick={() => setConfirmDelete(u.id)}>
+                                Delete
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {users.length === 0 && <p className="muted">No users found.</p>}
+            </div>
+          </section>
         </>
       )}
+    </div>
+  );
+}
 
-      <AnswersPanel />
-
-      <section className="panel">
-        <div className="toolbar">
-          <h2 className="grow">Users</h2>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email or name" />
-          <a className="btn" href="/api/admin/users.csv">
-            Export CSV
-          </a>
-        </div>
-        <div className="table-wrap">
-          <table className="users-table">
-            <thead>
-              <tr>
-                <th>User</th>
-                <th>Joined</th>
-                <th>Last sign-in</th>
-                <th className="num">Questions (7 d / all)</th>
-                <th>Key</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {users?.map((u) => (
-                <tr key={u.id} className={u.blocked ? "is-blocked" : ""}>
-                  <td>
-                    <div className="u-name">{u.name || "—"}</div>
-                    <div className="muted small">{u.email}</div>
-                  </td>
-                  <td>{fmtDate(u.created)}</td>
-                  <td>{ago(u.last_login)}</td>
-                  <td className="num">
-                    {u.questions_7d} / {u.questions}
-                  </td>
-                  <td>{u.own_key ? <span className="tag ok" title="Saved their own Gemini key">own key</span> : <span className="tag" title="Uses your shared key">shared</span>}</td>
-                  <td>{u.blocked ? <span className="tag warn">blocked</span> : <span className="tag ok">active</span>}</td>
-                  <td>
-                    <div className="actions">
-                    {u.email === me.user.email ? (
-                      <span className="muted small">you</span>
-                    ) : confirmDelete === u.id ? (
-                      <>
-                        <button type="button" className="btn danger" onClick={() => act(() => admin.remove(u.id)).then(() => setConfirmDelete(null))}>
-                          Delete
-                        </button>
-                        <button type="button" className="link" onClick={() => setConfirmDelete(null)}>
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button type="button" className="link" onClick={() => act(() => admin.block(u.id, !u.blocked))}>
-                          {u.blocked ? "Unblock" : "Block"}
-                        </button>
-                        <button type="button" className="link danger" onClick={() => setConfirmDelete(u.id)}>
-                          Delete
-                        </button>
-                      </>
-                    )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {users?.length === 0 && <p className="muted">No users yet.</p>}
-        </div>
-      </section>
+/** Placeholder with the page's real shape, so nothing jumps when the data arrives. */
+function AdminSkeleton() {
+  return (
+    <div className="admin-skeleton" aria-busy="true" aria-label="Loading admin data">
+      <div className="kpis">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="kpi skel-box" />
+        ))}
+      </div>
+      <div className="admin-row">
+        <div className="panel skel-box" style={{ height: 210 }} />
+        <div className="panel skel-box" style={{ height: 210 }} />
+      </div>
+      <div className="panel skel-box" style={{ height: 320, marginTop: "1rem" }} />
+      <div className="panel skel-box" style={{ height: 220, marginTop: "1rem" }} />
     </div>
   );
 }
@@ -183,29 +305,23 @@ const OUTCOME: Record<string, { label: string; cls: string }> = {
   error: { label: "error", cls: "bad" },
 };
 
-function AnswersPanel() {
-  const [filter, setFilter] = useState("all");
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState<AnswersPage | null>(null);
-  const [more, setMore] = useState<LoggedAnswer[]>([]);
-  const [open, setOpen] = useState<number | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      admin.answers(filter, q).then((p) => { setPage(p); setMore([]); }).catch((e) => setError(e.message));
-    }, 200);
-    return () => clearTimeout(t);
-  }, [filter, q]);
-
-  const items = [...(page?.items ?? []), ...more];
-  const loadMore = () => admin.answers(filter, q, items.length).then((p) => setMore((m) => [...m, ...p.items])).catch((e) => setError(e.message));
+function AnswersPanel({ page, filter, q, loading, onFilter, onQ, onMore }: {
+  page: AnswersPage;
+  filter: string;
+  q: string;
+  loading: boolean;
+  onFilter: (f: string) => void;
+  onQ: (q: string) => void;
+  onMore: () => void;
+}) {
+  const [open, setOpen] = useState<number | null>(null); // stays open across background refreshes
+  const items = page.items;
 
   return (
     <section className="panel">
       <div className="toolbar">
         <h2 className="grow">Questions &amp; answers</h2>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search questions or emails" />
+        <input value={q} onChange={(e) => onQ(e.target.value)} placeholder="Search questions or emails" />
         <a className="btn" href={`/api/admin/answers.jsonl?filter=${filter}`} title="Everything shown by this filter, with sources and ratings (one JSON per line)">
           Export data
         </a>
@@ -220,13 +336,12 @@ function AnswersPanel() {
       <div className="chips" role="tablist" aria-label="Filter answers">
         {FILTERS.map((f) => (
           <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={`chip ${filter === f.id ? "on" : ""}`}
-            title={f.hint} onClick={() => setFilter(f.id)}>
-            {f.label} <span className="chip-n">{page?.counts[f.id] ?? 0}</span>
+            title={f.hint} onClick={() => onFilter(f.id)}>
+            {f.label} <span className="chip-n">{page.counts[f.id] ?? 0}</span>
           </button>
         ))}
       </div>
-      {error && <div className="notice error">{error}</div>}
-      <ul className="qa-list">
+      <ul className={`qa-list ${loading ? "is-loading" : ""}`}>
         {items.map((a) => (
           <li key={a.id} className={open === a.id ? "open" : ""}>
             <button type="button" className="qa-row" onClick={() => setOpen(open === a.id ? null : a.id)} aria-expanded={open === a.id}>
@@ -245,9 +360,9 @@ function AnswersPanel() {
           </li>
         ))}
       </ul>
-      {page && items.length === 0 && <p className="muted">Nothing here yet.</p>}
-      {page && items.length < page.total && (
-        <button type="button" className="btn" onClick={loadMore}>
+      {items.length === 0 && <p className="muted">{q || filter !== "all" ? "No questions match." : "Nothing here yet."}</p>}
+      {items.length < page.total && (
+        <button type="button" className="btn" onClick={onMore}>
           Show more ({page.total - items.length} left)
         </button>
       )}

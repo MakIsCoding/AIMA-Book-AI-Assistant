@@ -29,6 +29,7 @@ SCHEMA = {
             kind TEXT, own_key BOOLEAN, model TEXT, ok BOOLEAN);
         CREATE INDEX IF NOT EXISTS usage_created ON usage(created DESC);
         CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, created DESC);
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen DOUBLE PRECISION;
         CREATE TABLE IF NOT EXISTS qa_log (
             id BIGSERIAL PRIMARY KEY, created DOUBLE PRECISION NOT NULL, user_id TEXT, client TEXT,
             kind TEXT, question TEXT, scope TEXT, outcome TEXT, answer TEXT, model TEXT,
@@ -98,6 +99,8 @@ class Database:
                 cols = {r[1] for r in self.conn.execute("PRAGMA table_info(users)")}
                 if "blocked" not in cols:  # databases created before blocking existed
                     self.conn.execute("ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
+                if "last_seen" not in cols:  # databases created before visit tracking existed
+                    self.conn.execute("ALTER TABLE users ADD COLUMN last_seen REAL")
                 self.conn.commit()
 
     def execute(self, sql: str, params: tuple = ()) -> None:
