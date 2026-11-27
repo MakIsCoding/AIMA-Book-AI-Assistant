@@ -4,6 +4,11 @@ export const AUTHOR = {
   linkedin: "https://www.linkedin.com/in/aariz-khan--/",
 };
 
+export const GUIDE = {
+  name: "Dr Shobha Bhatt",
+  linkedin: "https://www.linkedin.com/in/shobha-bhatt-201113139/",
+};
+
 function LinkedInIcon() {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
@@ -15,14 +20,24 @@ function LinkedInIcon() {
   );
 }
 
+function Person({ label, person }: { label: string; person: { name: string; linkedin: string } }) {
+  return (
+    <span className="credit-item">
+      <span>{label}</span>
+      <a href={person.linkedin} target="_blank" rel="noopener noreferrer" title={`${person.name} on LinkedIn`}>
+        <span>{person.name}</span>
+        <LinkedInIcon />
+      </a>
+    </span>
+  );
+}
+
 export function Credit() {
   return (
     <span className="credit">
-      <span>Built by</span>
-      <a href={AUTHOR.linkedin} target="_blank" rel="noopener noreferrer" title={`${AUTHOR.name} on LinkedIn`}>
-        <span>{AUTHOR.name}</span>
-        <LinkedInIcon />
-      </a>
+      <Person label="Built by" person={AUTHOR} />
+      <span className="credit-sep" aria-hidden="true">·</span>
+      <Person label="under the guidance of" person={GUIDE} />
     </span>
   );
 }
